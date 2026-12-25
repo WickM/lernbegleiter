@@ -1,0 +1,45 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+/** Jeder Eintrag hebt die Version um eins. Bestehende Einträge nie ändern, nur neue anhängen. */
+const MIGRATIONS = [`
+CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, level TEXT NOT NULL, goal TEXT NOT NULL, minutes INTEGER NOT NULL, rules TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE concepts (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, title TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL,
+  tags TEXT NOT NULL, prereq TEXT NOT NULL, mastery REAL NOT NULL DEFAULT 0, ef REAL NOT NULL DEFAULT 2.5, reps INTEGER NOT NULL DEFAULT 0, interval INTEGER NOT NULL DEFAULT 0,
+  due TEXT, last_seen TEXT, created TEXT NOT NULL, UNIQUE (profile, title));
+CREATE INDEX concepts_due ON concepts (profile, due);
+CREATE TABLE tasks (id TEXT PRIMARY KEY, cid TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE, t TEXT NOT NULL, data TEXT NOT NULL, status TEXT NOT NULL, origin TEXT NOT NULL, created TEXT NOT NULL, UNIQUE (cid, data));
+CREATE TABLE runs (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, mode TEXT NOT NULL, tasks TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
+CREATE TABLE answers (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, run TEXT, cid TEXT NOT NULL, task TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+  score REAL NOT NULL, graded_by TEXT NOT NULL, comment TEXT NOT NULL, before REAL NOT NULL, after REAL NOT NULL, day TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX answers_concept ON answers (cid, created);
+CREATE INDEX answers_run ON answers (run);
+CREATE TABLE events (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, title TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, path TEXT NOT NULL, cids TEXT NOT NULL, note TEXT NOT NULL, done INTEGER NOT NULL);
+CREATE TABLE plans (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, eventId TEXT REFERENCES events(id) ON DELETE CASCADE, path TEXT NOT NULL, cids TEXT NOT NULL, end TEXT NOT NULL,
+  minutes INTEGER NOT NULL, days TEXT NOT NULL, items TEXT NOT NULL, missing INTEGER NOT NULL);
+CREATE TABLE jobs (id TEXT PRIMARY KEY, cid TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE, status TEXT NOT NULL, added INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '', created TEXT NOT NULL);
+`];
+
+export function openDb(dir: string) {
+  if (dir !== ":memory:") mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(dir === ":memory:" ? dir : join(dir, "lernbegleiter.db"));
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  const v = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  if (v > MIGRATIONS.length) throw new Error("Die Datenbank stammt aus einer neueren Version des Lernbegleiters.");
+  for (let i = v; i < MIGRATIONS.length; i++) tx(db, () => db.exec(MIGRATIONS[i]! + `PRAGMA user_version = ${i + 1};`));
+  return db;
+}
+
+export function tx<T>(db: DatabaseSync, f: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try { const r = f(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
+
+/** Eine vollständige Kopie pro Tag, die letzten 14 bleiben. */
+export function backup(db: DatabaseSync, dir: string, day: string) {
+  const to = join(dir, "sicherungen"); mkdirSync(to, { recursive: true });
+  const mine = () => readdirSync(to).filter((f) => /^lernbegleiter-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+  if (!mine().includes(`lernbegleiter-${day}.db`)) db.prepare("VACUUM INTO ?").run(join(to, `lernbegleiter-${day}.db`));
+  mine().slice(0, -14).forEach((f) => rmSync(join(to, f)));
+}

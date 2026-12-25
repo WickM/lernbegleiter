@@ -1,0 +1,19 @@
+services:
+  lernbegleiter:
+    build: .
+    image: lernbegleiter:0.1
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Nur vom Server selbst erreichbar. HTTPS und Zugriff von außen übernimmt Tailscale oder ein Reverse Proxy.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - daten:/daten
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  daten:

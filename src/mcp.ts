@@ -1,0 +1,48 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import express from "express";
+import { z } from "zod";
+import { bearer, safeEqual } from "./api.ts";
+import { AppError, Input, TaskSchema, type Service } from "./service.ts";
+
+/** Werkzeuge für OpenClaw. Absichtlich ohne Löschen und ohne Zugriff auf Antworten im Wortlaut. */
+function build(service: Service) {
+  const m = new McpServer({ name: "lernbegleiter", version: "0.1.0" }, { instructions: "Lernbegleiter der Familie. Rufe zuerst profile_auflisten auf. Datumswerte sind JJJJ-MM-TT. Mastery und Termine rechnet der Server, sie lassen sich hier nicht setzen." });
+  const answer = (f: () => unknown) => {
+    try { return { content: [{ type: "text" as const, text: JSON.stringify(f()) }] }; }
+    catch (e) { if (e instanceof AppError) return { isError: true, content: [{ type: "text" as const, text: e.message }] }; throw e; }
+  };
+  const profil = z.string().describe("Name oder Id des Profils");
+  const pid = (x: string) => { const p = service.profiles().find((q) => q.id === x || q.name.toLowerCase() === x.trim().toLowerCase()); if (!p) throw new AppError(404, "Profil nicht gefunden."); return p.id; };
+  const cid = (p: string, x: string) => { const c = service.concepts(p).find((q) => q.id === x || q.title.toLowerCase() === x.trim().toLowerCase()); if (!c) throw new AppError(404, `Konzept „${x}“ nicht gefunden.`); return c.id; };
+  const read = { annotations: { readOnlyHint: true, openWorldHint: false } }, write = { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } };
+  const konzepte = z.array(z.string()).default([]).describe("Titel oder Ids. Leer heißt alles aus dem Ordner.");
+  const ordner = z.string().default("").describe("Fach oder Fach/Thema, zum Beispiel Biologie/Photosynthese");
+
+  m.registerTool("profile_auflisten", { ...read, description: "Listet die Lernprofile der Familie.", inputSchema: {} }, () => answer(() => service.profiles().map(({ id, name, level, minutes }) => ({ id, name, level, minutes }))));
+  m.registerTool("heute", { ...read, description: "Was heute ansteht: fällige Wiederholungen, Lernplan-Schritte, Termine und die nächste Prüfung.", inputSchema: { profil } }, (x) => answer(() => service.todayView(pid(x.profil))));
+  m.registerTool("lernstand", { ...read, description: "Lernstand eines Profils, wahlweise nur für ein Fach oder Thema.", inputSchema: { profil, ordner } }, (x) => answer(() => service.progress(pid(x.profil), x.ordner)));
+  m.registerTool("konzepte_suchen", { ...read, description: "Sucht Konzepte nach Titel, Schlagwort oder Ordner.", inputSchema: { profil, ordner, suche: z.string().default("") } }, (x) => answer(() => service.concepts(pid(x.profil), { path: x.ordner, q: x.suche }).slice(0, 50).map(({ id, title, path, status, mastery, due }) => ({ id, title, path, status, mastery, due }))));
+  m.registerTool("konzept_lesen", { ...read, description: "Liest ein Konzept mit Notiz und Zahl der Aufgaben.", inputSchema: { profil, konzept: z.string() } }, (x) => answer(() => { const { errors: _, ...c } = service.concept(cid(pid(x.profil), x.konzept)); return c; }));
+  m.registerTool("konzept_anlegen", { ...write, description: "Legt ein neues Konzept mit Notiz an.", inputSchema: { profil, titel: z.string(), ordner: z.string(), notiz: z.string().default(""), quelle: z.string().default(""), voraussetzungen: z.array(z.string()).default([]).describe("Titel oder Ids") } },
+    (x) => answer(() => { const p = pid(x.profil); return service.createConcept(p, Input.concept.parse({ title: x.titel, path: x.ordner, body: x.notiz, source: x.quelle, prereq: x.voraussetzungen.map((v) => cid(p, v)) })); }));
+  m.registerTool("aufgaben_hinzufuegen", { ...write, description: "Fügt einem Konzept Aufgaben oder Karteikarten hinzu. Lücken im Text als ____ schreiben.", inputSchema: { profil, konzept: z.string(), aufgaben: z.array(TaskSchema).min(1).max(50) } }, (x) => answer(() => service.addTasks(cid(pid(x.profil), x.konzept), x.aufgaben, "mcp")));
+  m.registerTool("termine_auflisten", { ...read, description: "Listet Schularbeiten, Tests, Hausübungen und andere Termine.", inputSchema: { profil, von: z.string().optional(), bis: z.string().optional() } }, (x) => answer(() => service.events(pid(x.profil), { from: x.von ?? service.today(), to: x.bis })));
+  m.registerTool("termin_eintragen", { ...write, description: "Trägt einen Termin in den Kalender ein.", inputSchema: { profil, titel: z.string(), art: Input.event.shape.kind, datum: z.string(), ordner, konzepte, notiz: z.string().default("") } },
+    (x) => answer(() => { const p = pid(x.profil); return service.createEvent(p, Input.event.parse({ title: x.titel, kind: x.art, day: x.datum, path: x.ordner, cids: x.konzepte.map((k) => cid(p, k)), note: x.notiz })); }));
+  m.registerTool("lernplan_erstellen", { ...write, description: "Erstellt einen Lernplan, entweder zu einem Termin oder zu einem Ordner mit Zieldatum.", inputSchema: { profil, termin_id: z.string().optional(), ordner, konzepte, ziel: z.string().optional(), minuten: z.number().int().optional() } },
+    (x) => answer(() => { const p = pid(x.profil); return service.createPlan(p, Input.plan.parse({ eventId: x.termin_id ?? null, path: x.ordner, cids: x.konzepte.map((k) => cid(p, k)), end: x.ziel, minutes: x.minuten })); }));
+  return m;
+}
+
+export function mcpRouter(service: Service, token: string) {
+  const r = express.Router();
+  r.use((q, s, next) => { if (safeEqual(bearer(q), token)) return next(); s.status(401).set("WWW-Authenticate", "Bearer").json({ jsonrpc: "2.0", error: { code: -32001, message: "Token fehlt oder ist falsch." }, id: null }); });
+  r.post("/", express.json({ limit: "1mb" }), async (q, s) => { // zustandslos: jede Anfrage bekommt eigenen Server und Transport
+    const server = build(service), transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    s.on("close", () => { void transport.close(); void server.close(); });
+    await server.connect(transport); await transport.handleRequest(q, s, q.body);
+  });
+  r.all("/", (_q, s) => { s.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Nur POST." }, id: null }); });
+  return r;
+}
