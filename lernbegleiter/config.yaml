@@ -1,0 +1,37 @@
+name: Lernbegleiter
+version: "0.2.0"
+slug: lernbegleiter
+description: Selbst gehostete Lern-App für die Familie (Web, REST, MCP für OpenClaw)
+url: https://github.com/WickM/lernbegleiter
+arch:
+  - amd64
+init: false
+startup: application
+boot: auto
+webui: "http://[HOST]:[PORT:8080]"
+backup: hot
+ports:
+  8080/tcp: 8080
+ports_description:
+  8080/tcp: Web-App, REST (/api) und MCP (/mcp)
+options:
+  app_passwort: ""
+  mcp_token: ""
+  llm_url: ""
+  llm_token: ""
+  llm_modell: openclaw/default
+  llm_zeitlimit_sek: 120
+  aufgaben_freigeben: false
+  beispieldaten: true
+  tz: Europe/Vienna
+schema:
+  app_passwort: password
+  mcp_token: password?
+  llm_url: url?
+  llm_token: password?
+  llm_modell: str
+  llm_zeitlimit_sek: int(10,600)
+  aufgaben_freigeben: bool
+  beispieldaten: bool
+  tz: str
+image: ghcr.io/wickm/lernbegleiter-addon

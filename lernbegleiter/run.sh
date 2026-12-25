@@ -1,0 +1,26 @@
+#!/bin/sh
+# Liest die Add-on-Optionen aus /data/options.json und startet den Server als User node.
+set -eu
+O=/data/options.json
+get() { jq -r --arg k "$1" '.[$k] // empty | tostring' "$O"; }
+yn() { [ "$(get "$1")" = "true" ] && echo ja || echo nein; }
+
+export APP_PASSWORT="$(get app_passwort)"
+export MCP_TOKEN="$(get mcp_token)"
+export LLM_URL="$(get llm_url)"
+export LLM_TOKEN="$(get llm_token)"
+export LLM_MODELL="$(get llm_modell)"
+export LLM_ZEITLIMIT_SEK="$(get llm_zeitlimit_sek)"
+export AUFGABEN_FREIGEBEN="$(yn aufgaben_freigeben)"
+export BEISPIELDATEN="$(yn beispieldaten)"
+export TZ="$(get tz)"
+
+if [ "${#APP_PASSWORT}" -lt 10 ]; then
+  echo "[lernbegleiter] FEHLER: app_passwort fehlt oder ist kürzer als 10 Zeichen. In der Add-on-Konfiguration setzen." >&2
+  exit 1
+fi
+
+mkdir -p "$DATEN_ORDNER"
+chown -R node:node "$DATEN_ORDNER"
+echo "[lernbegleiter] Daten in $DATEN_ORDNER, KI: ${LLM_URL:-aus}, MCP: $([ -n "$MCP_TOKEN" ] && echo an || echo aus)"
+exec su-exec node node src/server.ts
