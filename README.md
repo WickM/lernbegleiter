@@ -1,142 +1,93 @@
 # Lernbegleiter
 
-Selbst gehostete Lern-App für die Familie, für Computer und Handy. Ein Container mit Web-App, REST-Schnittstelle und MCP-Zugang für OpenClaw. Alle Daten liegen in einer SQLite-Datei im Volume `daten`.
+Der Lernbegleiter ist eine Lern-App für die Familie, die auf dem eigenen Server läuft. Ein KI-Tutor hilft beim Verstehen, statt Aufgaben fertig zu lösen. Die App merkt sich, was jemand schon kann, und legt es zur passenden Zeit wieder vor.
 
-**Enthalten:** Profile, Konzepte als verlinkte Notizen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
+![Oberfläche am Computer: links der Assistent, in der Mitte die Notiz, rechts der Tutor](docs/bilder/computer.png)
 
-**Noch nicht enthalten:** PDF- und Link-Import, Nutzung ohne Verbindung zum Server.
+<sub>Alle Bilder zeigen Beispieldaten. Die Antworten der KI sind für die Aufnahme nachgestellt.</sub>
 
-## Starten
+## Die Idee
+
+Lernstoff wird in kleine **Konzepte** zerlegt, zum Beispiel „Lichtreaktion“ oder „Brüche addieren“. Jedes Konzept ist eine Notiz, ähnlich wie in Obsidian, und lässt sich mit anderen verlinken. Zu jedem Konzept gibt es einen Wert von 0 bis 1, die **Mastery**. Sie zeigt, wie gut es sitzt.
+
+```mermaid
+flowchart LR
+  A["Stoff hineinbringen<br/>Foto, Text oder Chat"] --> B["Konzepte<br/>als Notizen"]
+  B --> C["Verstehen<br/>mit dem Tutor"]
+  C --> D["Üben<br/>Karten, Quiz, Test"]
+  D --> E["Mastery und nächster<br/>Termin werden berechnet"]
+  E -->|"wieder fällig"| D
+  E -->|"noch unsicher"| C
+```
+
+## Was die App kann
+
+| Teil | Was er macht |
+|---|---|
+| **Profile** | Jede Person hat eigene Notizen, einen eigenen Lernstand und eigene Lernregeln. |
+| **Tutor** | Fragt zuerst nach dem Vorwissen und hilft dann in Stufen: Denkfrage, Hinweis, stärkerer Hinweis, Teillösung, Lösung. Am Ende erklärt das Kind das Konzept selbst, und diese Erklärung kommt in die Notiz. |
+| **Assistent** | Der Chat links. Er bereitet auf Zuruf Aufgaben, Karteikarten, Themen, Termine und Lernpläne vor. Gespeichert wird erst nach einem Tipp auf den Knopf. |
+| **Material** | Liest bis zu acht Fotos vom Schulstoff oder eingefügten Text und schlägt höchstens acht Konzepte vor. |
+| **Üben** | Karteikarten und sechs Aufgabentypen: Multiple Choice, Lückentext, Rechnen, offene Frage, Zuordnen, Reihenfolge. |
+| **Quiz und Test** | Das Quiz gibt nach jeder Antwort Rückmeldung mit Begründung, der Test erst am Schluss. |
+| **Lerneinheit** | Eine geführte Runde: zurückblicken, aufwärmen, Vorwissen prüfen, Lücken schließen, Quiz, Abschluss mit Sitzungsnotiz. |
+| **Kalender und Lernplan** | Verteilt den Stoff bis zur Schularbeit auf die Lerntage. Wird der Termin verschoben, rechnet der Plan neu. |
+
+Am Handy gibt es eine eigene Oberfläche mit denselben Daten:
+
+<img src="docs/bilder/handy.png" alt="Oberfläche am Handy: links die Seite Heute, rechts eine Notiz" width="560">
+
+## Wie es zusammenhängt
+
+```mermaid
+flowchart LR
+  G["Computer und Handy<br/>im Browser"] <--> S["Lernbegleiter<br/>ein Container"]
+  S <--> D[("Datenbank<br/>eine Datei")]
+  S -->|"stellt Fragen an die KI"| O["OpenClaw"]
+  O -.->|"kann Termine und Aufgaben eintragen"| S
+```
+
+- **Der Server rechnet, die KI formuliert.** Die KI schreibt Texte und beurteilt offene Antworten. Mastery, Wiederholungstermine und Lernpläne berechnet immer der Server nach festen Regeln.
+- **Die Daten liegen bei dir.** Alles steht in einer Datei auf dem eigenen Server. Lernstoff, Antworten und Fotos gehen zur KI, der Name des Profils nicht.
+- **Ohne KI geht es weiter.** Üben, Wiederholen, Kalender und Lernplan funktionieren auch dann. Tutor, Assistent, Einlesen und neue Aufgaben brauchen OpenClaw.
+
+Mehr dazu steht in der [Architekturbeschreibung](docs/ARCHITEKTUR.md).
+
+## Schnell ausprobieren
 
 Du brauchst Docker mit Compose.
 
 ```bash
 cp .env.beispiel .env
-openssl rand -hex 32        # Ergebnis bei MCP_TOKEN eintragen
-nano .env                   # APP_PASSWORT, LLM_URL und LLM_TOKEN eintragen
+nano .env                   # APP_PASSWORT mit mindestens 10 Zeichen eintragen, für den Anfang LLM_URL leeren
 docker compose up -d --build
-curl http://127.0.0.1:8080/api/status
 ```
 
-Danach öffnest du auf dem Server `http://127.0.0.1:8080`. Mit `BEISPIELDATEN=ja` gibt es ein Profil „Kind 1“ zum Ausprobieren.
+Öffne danach auf dem Server `http://127.0.0.1:8080`. Ein Beispielprofil „Kind 1“ ist schon angelegt.
 
-### In Home Assistant
+Die Installation als Home-Assistant-Add-on, der Zugang vom Handy, OpenClaw und das Sichern sind unter [Betrieb](docs/BETRIEB.md) beschrieben.
 
-Unter Einstellungen, Add-ons, Add-on-Store dieses Repository hinzufügen: `https://github.com/WickM/lernbegleiter`. Danach „Lernbegleiter“ installieren und `app_passwort` setzen. Die übrigen Einstellungen stehen in [lernbegleiter/DOCS.md](lernbegleiter/DOCS.md).
+## Stand der Dinge
 
-## Am Handy
+Version 0.2.1 ist die erste Fassung für die Familie.
 
-Der Container ist absichtlich nur vom Server selbst erreichbar. Mit Tailscale auf Server und Handys gibst du ihn im privaten Netz mit HTTPS frei:
+**Automatisch getestet** sind Lernregeln, Schnittstellen, Datenbank und der Start des Add-on-Containers. Die KI ist in diesen Tests nachgestellt. **Noch zu erproben** sind ein echtes OpenClaw, ein echtes Handy und ein echtes Home Assistant.
 
-```bash
-tailscale serve --bg 8080
-```
+**Noch nicht enthalten:**
 
-Öffne die angezeigte Adresse am Handy und wähle im Browser „Zum Startbildschirm hinzufügen“. Statt Tailscale geht auch ein Reverse Proxy mit HTTPS. Dann steht die Anmeldung aber im Internet.
+- Import von PDF-Dateien und Links
+- Nutzung ohne Verbindung zum Server
+- eine Seite in der App, auf der Erwachsene neue Aufgaben freigeben. Mit `AUFGABEN_FREIGEBEN=ja` geht das bisher nur über die [REST-Schnittstelle](docs/SCHNITTSTELLEN.md#rest).
 
-## OpenClaw als LLM
+## Weiterlesen
 
-Der Server nutzt die OpenAI-kompatible Schnittstelle des Gateways. Sie ist in OpenClaw ab Werk aus:
-
-```json5
-{
-  gateway: { http: { endpoints: { chatCompletions: { enabled: true } } } },
-}
-```
-
-### Fall A: OpenClaw ist ein Container auf demselben Server
-
-Beide Container brauchen ein gemeinsames Docker-Netz. So findest du Namen und Netz von OpenClaw:
-
-```bash
-docker ps --format '{{.Names}}  {{.Networks}}'
-```
-
-Trage beides in `.env` ein, hier mit dem Container `openclaw` im Netz `openclaw_default`:
-
-```bash
-LLM_URL=http://openclaw:18789
-COMPOSE_FILE=compose.yaml:compose.openclaw-netz.yaml
-OPENCLAW_NETZ=openclaw_default
-```
-
-### Fall B: OpenClaw hat eine eigene Adresse im Heimnetz
-
-```bash
-LLM_URL=http://192.168.1.50:18789   # Adresse von OpenClaw
-ADRESSE=192.168.1.20                # Adresse dieses Servers, nur für MCP nötig
-```
-
-Der Weg zwischen den beiden ist dann unverschlüsselt. Im eigenen Heimnetz ist das vertretbar, im Gäste-WLAN nicht.
-
-### Für beide Fälle
-
-`gateway.bind` darf in OpenClaw nicht auf `loopback` stehen, sonst erreicht es kein anderer Container. Nach `docker compose up -d` prüfst du die Verbindung so. Die Ausgabe `200` heißt, dass das Gateway antwortet:
-
-```bash
-docker compose exec lernbegleiter node -e "fetch(process.env.LLM_URL + '/v1/models', { headers: { authorization: 'Bearer ' + process.env.LLM_TOKEN } }).then(r => console.log(r.status), e => console.log(e.cause?.code || e.message))"
-```
-
-**Wichtig:** Das Gateway-Token gibt laut OpenClaw vollen Zugriff auf das Gateway. Es gehört nur in `.env`. Über den Lernbegleiter erreichen Texte von Kindern und Schulmaterial den Agenten. Lege dafür in OpenClaw einen eigenen Agenten ohne Shell-, Schreib- und Browser-Werkzeuge an und trage ihn als `LLM_MODELL=openclaw/<agentId>` ein. Lass ihm ein harmloses Lese-Werkzeug, denn ganz ohne Werkzeuge bricht OpenClaw den Lauf ab.
-
-Ohne KI läuft alles weiter. Offene Antworten zählen dann nach Stichwörtern.
-
-## OpenClaw greift auf den Lernbegleiter zu (MCP)
-
-So kannst du OpenClaw zum Beispiel sagen: „Trag am 12. Jänner die Mathe-Schularbeit ein und mach einen Lernplan.“
-
-```json5
-{
-  mcp: { servers: { lernbegleiter: {
-    url: "http://lernbegleiter:8080/mcp", // Fall B: http://192.168.1.20:8080/mcp
-    transport: "streamable-http",
-    headers: { Authorization: "Bearer ${MCP_TOKEN}" },
-  } } },
-}
-```
-
-`MCP_TOKEN` muss auch in der Umgebung von OpenClaw gesetzt sein. Prüfen: `openclaw mcp doctor lernbegleiter --probe`.
-
-Werkzeuge: `profile_auflisten`, `heute`, `lernstand`, `konzepte_suchen`, `konzept_lesen`, `konzept_anlegen`, `aufgaben_hinzufuegen`, `termine_auflisten`, `termin_eintragen`, `lernplan_erstellen`. Löschen und Mastery setzen geht über MCP nicht. Gib diese Werkzeuge nicht dem Agenten, der als `LLM_MODELL` eingetragen ist.
-
-## REST
-
-Alle Adressen beginnen mit `/api`. Anmeldung mit Cookie (`POST /anmelden {"password"}`) oder `Authorization: Bearer <APP_PASSWORT>`. Fehler kommen als `{"fehler": "…"}`.
-
-| Adresse | Zweck |
+| Dokument | Wofür |
 |---|---|
-| `GET, POST /profile` · `GET, PATCH, DELETE /profile/:id` | Profile, `rules` enthält Schwellen und Punkte. Löschen mit `?name=` bestätigen |
-| `GET /profile/:id/heute` · `/lernstand` · `/export` | Tagesübersicht, Stand, vollständiger Export |
-| `GET, POST /profile/:id/konzepte` · `GET, PATCH, DELETE /konzepte/:id` | Konzepte mit Notiz |
-| `GET /profile/:id/alles` | alles für die Oberfläche in einer Antwort |
-| `POST, DELETE /konzepte/:id/chat` | Tutor-Chat: `{"id","text"}` senden, Gespräch neu beginnen |
-| `POST, DELETE /profile/:id/assistent` · `POST /profile/:id/assistent/:vorschlag` | Assistent: `{"id","text"}` senden, Gespräch neu beginnen, Vorschlag mit `{"ok":true}` ausführen oder mit `false` verwerfen |
-| `POST /profile/:id/quellen` · `GET, DELETE /quellen/:id` · `GET /quellen/:id/bilder/:n` | Material einlesen: `{"images":[JPEG in Base64],"text","name","hint"}`, dann den Status abfragen |
-| `POST /antworten/:id/richtig` · `DELETE /fehler/:id` | Einspruch gegen eine Bewertung, Eintrag im Fehlerprotokoll löschen |
-| `GET, POST /konzepte/:id/aufgaben` · `POST /konzepte/:id/aufgaben/erzeugen` · `GET /auftraege/:id` | Aufgabenpool, Erzeugung im Hintergrund |
-| `POST /aufgaben/:id/melden` · `/freigeben` · `DELETE /aufgaben/:id` | Aufgabe aus dem Umlauf nehmen, freigeben, löschen |
-| `POST /profile/:id/durchlaeufe` | `{"mode":"karten"\|"quiz"\|"test","path","cids","types","n","due"}` |
-| `POST /durchlaeufe/:id/antworten` · `/abschliessen` · `GET /durchlaeufe/:id` | `{"id","task","answer"}`. Dieselbe `id` zählt nur einmal |
-| `GET, POST /profile/:id/termine` · `PATCH, DELETE /termine/:id` | Kalender. Ändern sich Datum oder Stoff, rechnet der Lernplan neu |
-| `GET, POST /profile/:id/lernplaene` · `PATCH /lernplaene/:id/schritte/:schritt` · `DELETE /lernplaene/:id` | Lernpläne, mit `eventId` zu einem Termin |
-
-Felder der Aufgabentypen stehen in `src/tasks.ts`, die der Eingaben in `src/service.ts` unter `Input`.
-
-## Sichern und wiederherstellen
-
-Der Server legt täglich eine Kopie unter `/daten/sicherungen` ab und behält 14. Sie liegen im selben Volume, also kopiere sie regelmäßig auf ein anderes Gerät:
-
-```bash
-docker compose cp lernbegleiter:/daten/sicherungen ./sicherungen
-```
-
-Wiederherstellen (ersetzt die aktuellen Daten durch den Stand dieses Tages):
-
-```bash
-docker compose stop
-docker compose run --rm --no-deps lernbegleiter node src/wiederherstellen.ts JJJJ-MM-TT
-docker compose up -d
-```
+| [Architektur](docs/ARCHITEKTUR.md) | wie die App gebaut ist und warum |
+| [Betrieb](docs/BETRIEB.md) | installieren, OpenClaw verbinden, sichern und wiederherstellen |
+| [Schnittstellen](docs/SCHNITTSTELLEN.md) | MCP für OpenClaw und REST |
+| [Home-Assistant-Add-on](lernbegleiter/DOCS.md) | Einstellungen des Add-ons |
+| [Änderungen](lernbegleiter/CHANGELOG.md) | was sich je Version geändert hat |
 
 ## Entwickeln
 
@@ -151,5 +102,3 @@ npm start        # braucht APP_PASSWORT in der Umgebung
 ```
 
 Jeder Pull Request läuft auf GitHub durch die Tests und startet das Add-on-Image einmal wie in Home Assistant (`test/container.sh`). Von `main` wird es danach veröffentlicht. Für eine neue Version die Nummer in `package.json`, `lernbegleiter/config.yaml` und `lernbegleiter/CHANGELOG.md` erhöhen.
-
-Der Server in `src/` läuft als TypeScript ohne Build-Schritt. In `mockups/` liegen die ersten Entwürfe der Oberfläche mit Beispieldaten.
