@@ -43,15 +43,16 @@ export function createAi(cfg: NonNullable<Config["llm"]>, fetcher: typeof fetch 
 
   const Turn = z.object({ verdict: z.enum(VERDICTS), reply: z.string().trim().min(1).max(3000), error: z.string().max(200).default("") });
   const Reading = z.object({ text: z.string().max(40_000), path: z.string().max(200).default(""), proposals: z.array(z.object({ title: z.string().trim().min(1).max(120), note: z.string().max(3000).default(""), unsure: z.string().max(300).default(""), page: z.number().int().min(1).max(8).default(1) })).max(20), pages: z.array(z.object({ page: z.number().int().min(1).max(8), problem: z.string().max(300) })).max(8).default([]) });
+  const Help = z.object({ reply: z.string().trim().min(1).max(3000), schritte: z.array(z.unknown()).max(12).default([]) });
   const Grade = z.object({ score: z.union([z.literal(0), z.literal(0.5), z.literal(1)]), comment: z.string().max(600) });
 
   return {
     /** Erzeugt Aufgaben und lässt sie in einem zweiten Durchlauf ohne Lösung nachrechnen. Abweichungen fallen weg. */
-    async createTasks(c: { title: string; body: string; source: string }, level: string, types: TaskType[], n: number, existing: string[]): Promise<Task[]> {
-      const raw = await ask(`Erstelle ${n} Aufgaben auf Deutsch zum Konzept, gemischt aus diesen Typen, Niveau "${level}". Prüfe nur, was fachlich gesichert ist. Wenn Notizen da sind, halte dich an sie.
+    async createTasks(c: { title: string; body: string; source: string }, level: string, types: TaskType[], n: number, existing: string[], wish = ""): Promise<Task[]> {
+      const raw = await ask(`Erstelle ${n} Aufgaben auf Deutsch zum Konzept, gemischt aus diesen Typen, Niveau "${level}". ${wish ? "Richte dich nach dem Wunsch, soweit er zum Konzept passt. " : ""}Prüfe nur, was fachlich gesichert ist. Wenn Notizen da sind, halte dich an sie.
 Formate:\n${types.map((t) => FORMATS[t]).join("\n")}
 Antworte mit {"aufgaben":[…]}.
-${data({ konzept: c.title, notizen: c.body.slice(0, 8000), quelle: c.source, schon_vorhanden: existing.slice(0, 60) })}`);
+${data({ konzept: c.title, notizen: c.body.slice(0, 8000), quelle: c.source, schon_vorhanden: existing.slice(0, 60), ...(wish ? { wunsch: wish } : {}) })}`);
       const list = z.object({ aufgaben: z.array(z.unknown()).max(40) }).parse(raw).aufgaben;
       const ok = list.map((x) => TaskSchema.safeParse(x)).filter((r) => r.success).map((r) => r.data).filter((x) => types.includes(x.t)).slice(0, n);
       const check = ok.map((x, i) => ({ x, id: `a${i}` })).filter(({ x }) => x.t !== "karte");
@@ -81,6 +82,24 @@ ${data({ konzept: c.title, notiz: c.body.slice(0, 6000), gespraech: chat.msgs.fi
 Antworte mit {"text":"…","path":"Biologie/Photosynthese","proposals":[{"title":"…","note":"…","unsure":"","page":1}],"pages":[]}.
 ${data({ fach_oder_ordner: hint, ordner: folders.slice(0, 60), text: text.slice(0, 40_000) })}`, images));
       return { ...r, proposals: r.proposals.slice(0, 8) };
+    },
+
+    /** Der allgemeine Chat: antwortet und schlägt Schritte vor. Ob etwas gespeichert wird, entscheidet der Mensch. */
+    async help(level: string, world: { heute: string; ordner: unknown; termine: unknown; plaene: unknown; faellig: string[] }, talk: unknown[], text: string) {
+      return Help.parse(await ask(`Du bist der Assistent einer Lern-App für die Familie. Niveau "${level}", Sprache Deutsch, höchstens vier kurze Sätze. Du hilfst, Aufgaben, Karteikarten, Themen, Termine und Lernpläne anzulegen, und öffnest Teile der App.
+Was angelegt werden soll, kommt als Schritt in "schritte". Der Mensch sieht jeden Schritt als Karte und bestätigt ihn selbst. Sag deshalb nie, dass etwas schon gespeichert ist. Fehlt etwas Wichtiges wie das Datum, frag nach und lass den Schritt weg. Frag höchstens eine Sache.
+Mögliche Schritte:
+{"art":"aufgaben","konzept":"Brüche addieren","pfad":"Mathematik/Bruchrechnen","anzahl":5,"typen":["rechnen"],"wunsch":"mit gemischten Zahlen"} Übungsaufgaben, ein eigener Dienst schreibt und prüft sie. typen: mc, luecke, rechnen, offen, zuordnen, reihe. Leer heißt gemischt.
+{"art":"karten","konzept":"Tiere","pfad":"Englisch/Vokabeln","karten":[{"vorne":"Hund","hinten":"dog"}]}
+{"art":"thema","pfad":"Geschichte/Rom","konzepte":[{"titel":"Senat","notiz":"zwei bis vier gesicherte Sätze"}]}
+{"art":"termin","titel":"Mathe-Schularbeit","typ":"schularbeit","tag":"JJJJ-MM-TT","pfad":"Mathematik","notiz":""} typ: schularbeit, test, hausuebung, sonstiges.
+{"art":"termin_aendern","termin":"t1","tag":"JJJJ-MM-TT","erledigt":true} nur geänderte Felder
+{"art":"termin_loeschen","termin":"t1"} nur auf ausdrücklichen Wunsch
+{"art":"lernplan","termin":"t1"} oder {"art":"lernplan","pfad":"Biologie","bis":"JJJJ-MM-TT","minuten":15}. termin "neu" meint den Termin aus derselben Antwort.
+{"art":"oeffnen","ziel":"quiz","konzept":"Senat","pfad":"","anzahl":8,"minuten":0} ziel: quiz, karten, test, tutor, notiz, kalender, lernplan, import (Fotos vom Schulstoff).
+Regeln: "Aufgabe" meint Übungsaufgaben. Eine Aufgabe aus der Schule mit Abgabetag ist eine Hausübung im Kalender. Ist beides möglich, frag nach. Benutze vorhandene Konzepte und Ordner, wenn sie passen. Löse keine Hausübungen: Biete bei Fragen zum Stoff den Tutor mit "oeffnen" an. Bei Sorgen, Angst oder Gefahr: Nimm es ernst und rate, mit einer Vertrauensperson zu sprechen.
+Antworte mit {"reply":"…","schritte":[…]}.
+${data({ ...world, gespraech: talk, nachricht: text })}`));
     },
 
     async gradeOpen(x: Extract<Task, { t: "offen" }>, answer: string, level: string) {

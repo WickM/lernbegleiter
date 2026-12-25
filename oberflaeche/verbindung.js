@@ -49,7 +49,7 @@ function toProfile(x, old) {
     return [c.title, n];
   }));
   const ui = old || emptyUi();
-  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, ai: x.ai, concepts,
+  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, ai: x.ai, assistant: x.assistant, asking: old?.asking ?? null, concepts,
     events: x.events.map((e) => ({ ...e, day: offset(e.day, x.today), cids: names(e.cids) })),
     plans: Object.fromEntries(x.plans.map((p) => [p.id, { ...p, end: offset(p.end, x.today), cids: names(p.cids), items: p.items.map((s) => ({ ...s, day: offset(s.day, x.today), cid: s.cid && title[s.cid] })).filter((s) => s.cid !== undefined) }])),
     chats: Object.fromEntries(Object.entries(x.chats).filter(([id]) => title[id]).map(([id, c]) => [title[id], { ...c, typing: false }])) };
@@ -174,6 +174,15 @@ export function createStore(reducer, start, onError) {
     async acceptAnswer(answerId) { const r = await api("POST", `/antworten/${answerId}/richtig`); version++; quietly(); return r; },
     reportTask: (id) => api("POST", `/aufgaben/${id}/melden`),
     async createTasks(title) { const p = state.profiles[state.active]; await chain; await api("POST", `/konzepte/${p.concepts[title].sid}/aufgaben/erzeugen`, {}); await refresh(); },
+
+    /* Assistent: p.assistant ist das Gespräch, p.asking die Nachricht, auf die er gerade antwortet. */
+    async askAssistant(text) {
+      const pid = state.active, set = (x) => setProfile(pid, (p) => ({ ...p, ...x })); set({ asking: text });
+      try { await flush(); await chain; const r = await api("POST", `/profile/${pid}/assistent`, { id: uid(), text }); version++; set({ assistant: r, asking: null }); } catch (e) { set({ asking: null }); throw e; }
+    },
+    /** Führt einen Vorschlag aus (ok) oder verwirft ihn. */
+    async decide(id, ok) { const pid = state.active; await flush(); await chain; const r = await api("POST", `/profile/${pid}/assistent/${id}`, { ok }); version++; setProfile(pid, (p) => ({ ...p, assistant: r })); await quietly(pid); },
+    async resetAssistant() { const pid = state.active; await api("DELETE", `/profile/${pid}/assistent`); version++; setProfile(pid, (p) => ({ ...p, assistant: [] })); },
 
     /* Material lesen. images: JPEG als Base64 ohne Vorspann, siehe shrink(). */
     async readSource({ images = [], text = "", name = "", hint = "" }, stopped = () => false) {

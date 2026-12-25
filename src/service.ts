@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { Ai } from "./ai.ts";
 import { move, setSection, startChat, type Chat, type Message } from "./tutor.ts";
+import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
 import { tx } from "./db.ts";
 import { addDays, applyAnswer, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
 import { gradeTask, publicTask, questionOf, RATINGS, solutionOf, TaskSchema, TYPES, WEIGHT, type Task, type TaskType } from "./tasks.ts";
@@ -29,7 +30,7 @@ export const Input = {
   profilePatch: z.object({ name, age: z.string().max(40), level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
   concept: z.object({ id, title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]), type: z.enum(["concept", "journal"]).default("concept"), sourceId: z.uuid().nullable().default(null), pages: z.array(z.number().int().min(0).max(7)).max(8).default([]), generate: z.boolean().default(false) }),
   conceptPatch: z.object({ title: name, path, body: z.string().max(50_000), source: z.string().max(300), tags: z.array(z.string().max(60)).max(20), prereq: ids }).partial(),
-  generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES) }),
+  generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES), wish: z.string().max(300).default("") }),
   run: z.object({ mode: z.enum(["quiz", "test", "karten"]), path: path.default(""), cids: ids.default([]), types: types.optional(), n: z.number().int().min(1).max(50).default(8), due: z.boolean().default(false) }),
   answer: z.object({ id: z.uuid().optional(), task: z.string(), answer: z.union([z.string().max(8000), z.array(z.string().max(1000)).max(10)]) }),
   chat: z.object({ id: z.uuid(), text: z.string().trim().min(1).max(4000) }),
@@ -121,6 +122,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const chatOf = (c: Concept): Chat => { const r = get("SELECT data FROM chats WHERE cid = ?", c.id); return r ? JSON.parse(r.data) : startChat(c.title, c.last_seen); };
   const saveChat = (cid: string, x: Chat) => run("INSERT INTO chats (cid, data) VALUES (?,?) ON CONFLICT (cid) DO UPDATE SET data = excluded.data", cid, JSON.stringify(x));
   const talking = new Set<string>();
+  const helpOf = (pid: string): StoredMessage[] => { const r = get("SELECT data FROM assistant WHERE profile = ?", pid); return r ? JSON.parse(r.data) : []; };
+  const saveHelp = (pid: string, ms: StoredMessage[]) => { run("INSERT INTO assistant (profile, data) VALUES (?,?) ON CONFLICT (profile) DO UPDATE SET data = excluded.data", pid, JSON.stringify(ms.slice(-100))); return publicMessages(ms.slice(-100)); };
   const sourceView = (r: Row) => ({ id: r.id, status: r.status, name: r.name, text: r.text, path: r.path, proposals: JSON.parse(r.proposals), pages: JSON.parse(r.pages), message: r.message, images: Number(get("SELECT COUNT(*) AS n FROM images WHERE source = ?", r.id)!.n) });
   const readSource = async (id: string) => {
     try {
@@ -136,11 +139,11 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     if (working || !o.ai) return; working = true;
     try {
       for (let j; (j = get("SELECT * FROM jobs WHERE status = 'wartet' ORDER BY created LIMIT 1"));) {
-        const { cid, n, types: ts } = { cid: j.cid as string, ...(JSON.parse(j.message) as { n: number; types: TaskType[] }) };
+        const { cid, n, types: ts, wish } = { cid: j.cid as string, ...(JSON.parse(j.message) as { n: number; types: TaskType[]; wish?: string }) };
         try {
           const c = concept(cid), p = profile(c.profile);
           const have = all("SELECT data FROM tasks WHERE cid = ?", cid).map((r) => questionOf(JSON.parse(r.data)));
-          const xs = await o.ai.createTasks(c, p.level, ts, n, have);
+          const xs = await o.ai.createTasks(c, p.level, ts, n, have, wish);
           const added = tx(db, () => addTasks(cid, xs, "ki", machineStatus));
           run("UPDATE jobs SET status = 'fertig', added = ?, message = ? WHERE id = ?", added, added < n ? `${n - added} Vorschläge haben die Prüfung nicht bestanden oder waren doppelt.` : "", j.id);
         } catch (e) { run("UPDATE jobs SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), j.id); }
@@ -161,7 +164,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       return { today: day0(), ai: !!o.ai, profile: p, events: service.events(pid), plans: plans(pid),
         concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), working: busy.has(c.id) })),
         chats: Object.fromEntries(all("SELECT h.cid, h.data FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", pid).map((r) => [r.cid, JSON.parse(r.data) as Chat])),
-        streak: service.streak(pid) };
+        assistant: publicMessages(helpOf(pid)), streak: service.streak(pid) };
     },
     /** Tage in Folge mit Übung. Heute zählt mit, ein noch leerer heutiger Tag bricht die Folge nicht. */
     streak(pid: string) {
@@ -188,6 +191,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const p = profile(id);
       return { exported: stamp(), profile: p, concepts: concepts(id), tasks: all("SELECT t.* FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ?", id).map((t) => ({ ...t, data: JSON.parse(t.data) })), answers: all("SELECT * FROM answers WHERE profile = ? ORDER BY created", id), events: service.events(id), plans: plans(id), errors: all("SELECT e.* FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ?", id),
         chats: all("SELECT h.* FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", id).map((h) => ({ cid: h.cid, ...JSON.parse(h.data) })),
+        assistant: publicMessages(helpOf(id)),
         sources: all("SELECT * FROM sources WHERE profile = ?", id).map((q) => ({ ...sourceView(q), images: all("SELECT data FROM images WHERE source = ? ORDER BY n", q.id).map((i) => Buffer.from(i.data).toString("base64")) })) };
     },
 
@@ -243,6 +247,47 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       } finally { talking.delete(cid); }
     },
     resetChat(cid: string) { concept(cid); if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch."); run("DELETE FROM chats WHERE cid = ?", cid); },
+
+    /** Eine Nachricht an den Assistenten. Er schlägt nur vor, siehe decide(). */
+    async help(pid: string, x: z.output<typeof Input.chat>) {
+      const p = profile(pid), old = helpOf(pid); if (old.some((m) => m.id === x.id)) return publicMessages(old);
+      if (!o.ai) throw new AppError(503, "Der Assistent braucht eine KI. Bitte OpenClaw verbinden.");
+      if (talking.has(pid)) throw new AppError(409, "Der Assistent schreibt noch.");
+      talking.add(pid);
+      try {
+        const cs = concepts(pid).filter((c) => c.type !== "journal"), now = day0(), refs = new Map<string, string>(), folders: Record<string, string[]> = {};
+        cs.slice(0, 200).forEach((c) => (folders[c.path] ??= []).push(c.title));
+        const events = service.events(pid) as { id: string; title: string; kind: string; day: string; path: string; done: boolean }[], near = events.filter((e) => e.day >= addDays(now, -14)).slice(0, 40);
+        near.forEach((e, i) => refs.set(`t${i + 1}`, e.id));
+        const world = { heute: `${now}, ${new Date(`${now}T12:00:00Z`).toLocaleDateString("de-AT", { weekday: "long", timeZone: "UTC" })}`, ordner: folders, termine: near.map((e, i) => ({ termin: `t${i + 1}`, titel: e.title, typ: e.kind, tag: e.day, pfad: e.path, erledigt: e.done })),
+          plaene: plans(pid).map((q) => ({ pfad: q.path, bis: q.end, offen: q.items.filter((s) => !s.done).length, heute: q.items.filter((s) => !s.done && s.day <= now).length })), faellig: cs.filter((c) => c.due !== null && c.due <= now).map((c) => c.title).slice(0, 40) };
+        const talk = old.slice(-12).map((m) => (m.who === "u" ? { mensch: m.text } : { assistent: m.text, ...(m.suggestions?.length ? { vorschlaege: m.suggestions.map((y) => `${y.title} (${y.state})`) } : {}) }));
+        let a; try { a = await o.ai.help(p.level, world, talk, x.text); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        const { list, dropped } = prepare(a.schritte, { concepts: cs, events, refs });
+        const reply = dropped ? `${a.reply}\n\n${list.length ? "Einen Teil davon" : "Das"} konnte ich nicht vorbereiten. Sag es mir bitte noch einmal genauer.` : a.reply;
+        return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
+      } finally { talking.delete(pid); }
+    },
+    /** Führt einen Vorschlag aus oder verwirft ihn. Ein zweiter Tipp ändert nichts mehr. */
+    decide(pid: string, sid: string, ok: boolean) {
+      const p = profile(pid), ms = helpOf(pid), every = ms.flatMap((m) => m.suggestions ?? []), a = every.find((y) => y.id === sid); if (!a) throw missing("Vorschlag");
+      if (a.state !== "offen") return publicMessages(ms);
+      if (!ok) { a.state = "verworfen"; return saveHelp(pid, ms); }
+      const r = a.raw, inbox = (x: string) => Input.concept.shape.path.parse(x) || "Eingang";
+      const target = (t: string, path: string) => findConcept(concepts(pid), t)?.id ?? service.createConcept(pid, Input.concept.parse({ title: t, path: inbox(path), source: "Im Chat angelegt" })).id;
+      if (r.art === "aufgaben") service.generate(target(r.konzept, r.pfad), Input.generate.parse({ n: r.anzahl, wish: r.wunsch, types: r.typen.length ? r.typen : TYPES.filter((t) => t !== "karte") }));
+      else if (r.art === "karten") service.addTasks(target(r.konzept, r.pfad), r.karten.map((k) => TaskSchema.parse({ t: "karte", front: k.vorne, back: k.hinten })), "hand");
+      else if (r.art === "thema") r.konzepte.filter((k) => !findConcept(concepts(pid), k.titel)).forEach((k) => service.createConcept(pid, Input.concept.parse({ title: k.titel, path: inbox(r.pfad), body: k.notiz, source: "Im Chat angelegt", generate: true })));
+      else if (r.art === "termin") a.made = service.createEvent(pid, Input.event.parse({ title: r.titel, kind: r.typ, day: r.tag, path: r.pfad, note: r.notiz })).id;
+      else if (r.art === "termin_loeschen") service.deleteEvent(a.eventId!);
+      else if (r.art === "termin_aendern") service.updateEvent(a.eventId!, Input.eventPatch.parse({ ...(r.titel ? { title: r.titel } : {}), ...(r.tag ? { day: r.tag } : {}), ...(r.notiz !== undefined ? { note: r.notiz } : {}), ...(r.erledigt !== undefined ? { done: r.erledigt } : {}) }));
+      else if (r.art === "lernplan") {
+        const first = a.after && every.find((y) => y.id === a.after); if (first && first.state !== "erledigt") throw new AppError(409, "Trag bitte zuerst den Termin ein.");
+        service.createPlan(pid, Input.plan.parse({ eventId: a.eventId ?? (first ? first.made : null), path: r.pfad, end: r.bis, minutes: r.minuten ?? p.minutes }));
+      }
+      a.state = "erledigt"; return saveHelp(pid, ms);
+    },
+    resetHelp(pid: string) { profile(pid); if (talking.has(pid)) throw new AppError(409, "Der Assistent schreibt noch."); run("DELETE FROM assistant WHERE profile = ?", pid); },
 
     /** Material lesen lassen. Fotos bleiben gespeichert, bis das Material gelöscht wird. */
     createSource(pid: string, x: z.output<typeof Input.source>) {

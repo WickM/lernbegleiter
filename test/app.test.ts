@@ -188,3 +188,23 @@ test("Einspruch: Antwort als richtig zählen, nur für die letzte", async () => 
   await call("POST", `/api/profile/${pid}/konzepte`, { title: "Lerneinheit", path: "Lerntagebuch", type: "journal" });
   assert.equal((await call("GET", `/api/profile/${pid}/lernstand`)).body.concepts, 3);
 });
+
+test("Assistent: schlägt vor, speichert erst nach Bestätigung, einmal", async () => {
+  let next: any = {}; const { call, pid, seen } = await setup({ llm: (p) => (p.startsWith("Erstelle") ? { aufgaben: [{ t: "karte", front: "a", back: "b" }] } : next) });
+  const say = async (text: string, schritte: unknown[], id = crypto.randomUUID()) => { next = next === 500 ? 500 : { reply: "Gern.", schritte }; return call("POST", `/api/profile/${pid}/assistent`, { id, text }); };
+  const tap = (sid: string, ok = true) => call("POST", `/api/profile/${pid}/assistent/${sid}`, { ok }), last = (r: any) => r.body.at(-1), list = async (what: string) => (await call("GET", `/api/profile/${pid}/${what}`)).body as any[];
+  const mid = crypto.randomUUID();
+  let m = last(await say("Mathe-Schularbeit am 20. Jänner, mit Plan", [{ art: "termin", titel: "Mathe", typ: "schularbeit", tag: "2027-01-20", pfad: "Mathematik" }, { art: "lernplan", termin: "neu" }], mid));
+  assert.match(m.suggestions[0].lines[0], /Mittwoch, 20\. J/); assert.equal((await list("termine")).length, 1); assert.equal(m.suggestions[0].raw, undefined);
+  assert.equal((await call("POST", `/api/profile/${pid}/assistent`, { id: mid, text: "x" })).body.length, 2); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
+  assert.equal((await tap(m.suggestions[1].id)).status, 409); await tap(m.suggestions[0].id); await tap(m.suggestions[0].id); assert.equal((await list("termine")).length, 2);
+  assert.equal(last(await tap(m.suggestions[1].id)).suggestions[1].state, "erledigt"); assert.ok((await list("lernplaene")).some((q) => q.end === "2027-01-19"));
+  m = last(await say("Vokabeln", [{ art: "karten", konzept: "Tiere", pfad: "Englisch/Vokabeln", karten: [{ vorne: "Hund", hinten: "dog" }] }, { art: "aufgaben", konzept: "brüche addieren", anzahl: 3, typen: ["rechnen"], wunsch: "leicht" }, { art: "thema", pfad: "Rom", konzepte: [{ titel: "Senat" }, { titel: "Chlorophyll" }] }]));
+  assert.deepEqual(m.suggestions[2].lines, ["Senat"]); for (const y of m.suggestions) await tap(y.id);
+  const cs = await list("konzepte"); assert.equal(cs.find((c) => c.title === "Tiere").path, "Englisch/Vokabeln"); assert.ok(cs.some((c) => c.title === "Senat")); assert.equal(cs.filter((c) => /brüche/i.test(c.title)).length, 1);
+  for (let i = 0; i < 40 && !/"wunsch":"leicht"|wunsch\\":\\"leicht/.test(JSON.stringify(seen)); i++) await new Promise((r) => setTimeout(r, 25)); assert.match(JSON.stringify(seen), /leicht/);
+  m = last(await say("Bio-Test weg, Quiz", [{ art: "termin_loeschen", termin: "t1" }, { art: "oeffnen", ziel: "quiz", konzept: "Lichtreaktion" }, { art: "termin_loeschen", termin: "t99" }, { art: "profil_loeschen" }]));
+  assert.equal(m.suggestions.length, 2); assert.match(m.text, /noch einmal genauer/); assert.equal(m.suggestions[1].open.target, "quiz"); await tap(m.suggestions[0].id, false); await tap(m.suggestions[0].id); assert.equal((await list("termine")).length, 2);
+  assert.equal((await list("alles") as any).assistant.length, 6); next = 500; assert.equal((await say("x", [])).status, 502); assert.equal((await list("alles") as any).assistant.length, 6);
+  assert.equal((await call("DELETE", `/api/profile/${pid}/assistent`)).status, 204); const none = await setup(); assert.equal((await none.call("POST", `/api/profile/${none.pid}/assistent`, { id: mid, text: "x" })).status, 503);
+});

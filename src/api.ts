@@ -68,6 +68,10 @@ export function apiRouter(service: Service, cfg: Config) {
   r.delete("/konzepte/:id/chat", (q, s) => { service.resetChat(id(q)); s.status(204).end(); });
   r.delete("/fehler/:id", (q, s) => { service.deleteError(id(q)); s.status(204).end(); });
 
+  r.post("/profile/:id/assistent", async (q, s) => { s.json(await service.help(id(q), Input.chat.parse(q.body))); });
+  r.post("/profile/:id/assistent/:vorschlag", (q, s) => { s.json(service.decide(id(q), id(q, "vorschlag"), z.object({ ok: z.boolean() }).parse(q.body).ok)); });
+  r.delete("/profile/:id/assistent", (q, s) => { service.resetHelp(id(q)); s.status(204).end(); });
+
   r.get("/konzepte/:id/aufgaben", (q, s) => { s.json(service.tasks(id(q))); });
   r.post("/konzepte/:id/aufgaben", (q, s) => { s.status(201).json(service.addTasks(id(q), TaskInput.parse(q.body).tasks, "hand")); });
   r.post("/konzepte/:id/aufgaben/erzeugen", (q, s) => { s.status(202).json(service.generate(id(q), Input.generate.parse(q.body ?? {}))); });

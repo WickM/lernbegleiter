@@ -6,6 +6,7 @@
  */
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
 import { shrink, uid, useServer } from "./verbindung.js";
+import { assistent } from "./assistent.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
 /* ───────────────────────── 1 Hilfsfunktionen ───────────────────────── */
@@ -210,6 +211,7 @@ const Ctx = createContext(null);
 const useApp = () => useContext(Ctx);
 
 const PATHS = {
+  chat: "M5 5h14v11h-8l-4 4v-4H5z",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6L6 18",
   chevron: "M9 6l6 6-6 6", import: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14", graph: "M6 7a2 2 0 1 0 0-.1M18 6a2 2 0 1 0 0-.1M13 18a2 2 0 1 0 0-.1M7.5 8.5l4.5 8M16.5 7.5l-3 8.500M8 6.900l8-.6",
   left: "M4 5h16v14H4zM9.500 5v14", right: "M4 5h16v14H4zM14.500 5v14", split: "M4 5h16v14H4zM12 5v14", edit: "M5 19l1-4L16.500 4.500l3 3L9 18z", read: "M12 7c-2-1.500-5-2-8-1.500v12c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500v-12c-3-.5-6 0-8 1.500zM12 7v12",
@@ -317,9 +319,10 @@ function Properties({ c, compact }) {
 
 /* ───────────────────────── 6 Ansichten ───────────────────────── */
 
-/* 6.1 Dateibaum */
+/* 6.1 Linke Seite: Assistent und Dateibaum */
+const { Assistant } = assistent({ useApp, Icon });
 function Sidebar() {
-  const { s, p, dispatch, openNote, open, setDialog, due, onLogout } = useApp();
+  const { s, p, dispatch, openNote, open, setDialog, due, onLogout, side, setSide } = useApp();
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(false);
   const all = Object.values(p.concepts);
@@ -358,7 +361,7 @@ function Sidebar() {
       {!closed && <>{Object.entries(node.dirs).map(([n, d]) => Dir(n, d, depth + 1))}{node.files.map((c) => File(c, depth + 1))}</>}
     </div>;
   };
-  return <aside className="side left" aria-label="Dateien">
+  return <aside className={side === "chat" ? "side left breit" : "side left"} aria-label="Übersicht und Assistent">
     <div className="profil">
       <button type="button" className="pbtn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
         <span className="ava">{p.name.slice(0, 1)}</span><span><b>{p.name}</b><small>{LEVELS[p.level]} · {p.minutes} Min. am Tag</small></span><Icon n="chevron" size={14} />
@@ -372,7 +375,8 @@ function Sidebar() {
         <button type="button" role="menuitem" onClick={onLogout}><Icon n="x" />Abmelden</button>
       </div></>}
     </div>
-    <label className="suche"><Icon n="search" size={16} /><input id="suche" type="search" placeholder="Suchen" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Notizen durchsuchen" /></label>
+    <div className="seitenwahl" role="group" aria-label="Linke Seite"><button type="button" aria-pressed={side !== "chat"} onClick={() => setSide("dateien")}><Icon n="file" size={16} />Übersicht</button><button type="button" aria-pressed={side === "chat"} onClick={() => setSide("chat")}><Icon n="chat" size={16} />Assistent</button></div>
+    {side === "chat" ? <Assistant /> : <><label className="suche"><Icon n="search" size={16} /><input id="suche" type="search" placeholder="Suchen" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Notizen durchsuchen" /></label>
     <div className="zwei"><button type="button" onClick={() => setDialog({ kind: "topic" })}><Icon n="plus" size={16} />Neues Thema</button><button type="button" onClick={() => setDialog({ kind: "import" })}><Icon n="import" size={16} />Material importieren</button>
       <button type="button" onClick={() => open("calendar")}><Icon n="kal" size={16} />Kalender{exam && <span className="val rechts">{EVENT_KIND[exam.kind].label} {relDay(exam.day)}</span>}</button><button type="button" onClick={() => open("plan")}><Icon n="clock" size={16} />Lernplan{planToday > 0 && <span className="val rechts">heute {planToday}</span>}</button><button type="button" onClick={() => setDialog({ kind: "test" })}><Icon n="quiz" size={16} />Test erstellen</button></div>
     <div className="scroll" onKeyDown={onKey}>
@@ -384,7 +388,7 @@ function Sidebar() {
       <h3>Dateien</h3>
       {Object.entries(tree).map(([n, d]) => Dir(n, d, 0))}
       {!Object.keys(tree).length && <p className="muted pad">{q ? `Nichts gefunden zu „${q}“.` : "Noch keine Notizen. Lege ein Thema an oder importiere Material."}</p>}
-    </div>
+    </div></>}
   </aside>;
 }
 
@@ -985,6 +989,7 @@ export default function Desktop({ start, onError, onLogout }) {
   const [s, dispatch, store] = useServer(reducer, start, onError);
   const [dialog, setDialog] = useState(null);
   const [palette, setPalette] = useState(false);
+  const [side, setSide] = useState("dateien");
   const [left, setLeft] = useState(() => window.innerWidth >= 1100);
   const [right, setRight] = useState(() => window.innerWidth >= 700);
   const p = s.profiles[s.active];
@@ -1013,6 +1018,14 @@ export default function Desktop({ start, onError, onLogout }) {
   const createTest = (cfg) => { const id = `${uid()}|${cfg.path}`; dispatch({ type: "patchProfile", patch: { tests: { ...p.tests, [id]: cfg } } }); open("test", id); };
   // Schritt aus einem Lernplan öffnen
   const planGo = (x) => { const path = x.path || p.concepts[x.cid]?.folder; if (x.kind === "lernen") openTutor(x.cid); else if (x.kind === "karten") open("cards", "note:" + x.cid); else if (x.kind === "quiz") open("quiz", "note:" + x.cid); else createTest({ path, cids: x.cids, types: Object.keys(TYPES), n: 8, min: 10, feedback: "ende" }); };
+  // Ziel aus einem Vorschlag des Assistenten öffnen
+  const openTarget = (x) => {
+    const c = Object.values(p.concepts).find((y) => y.sid === x.cid), ref = c ? "note:" + c.id : "topic:" + x.path;
+    if (x.target === "quiz") open("quiz", ref); else if (x.target === "karten") open("cards", ref);
+    else if (x.target === "test") createTest({ path: x.path || c?.folder || "", cids: c ? [c.id] : [], types: Object.keys(TYPES), n: x.n, min: x.minutes, feedback: "ende" });
+    else if (x.target === "tutor" && c) openTutor(c.id); else if (x.target === "notiz" && c) openNote(c.id);
+    else if (x.target === "kalender") open("calendar"); else if (x.target === "lernplan") open("plan"); else if (x.target === "import") setDialog({ kind: "import" });
+  };
   const topics = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder))];
   const toggleTheme = () => dispatch({ type: "set", patch: { theme: s.theme === "dark" ? "light" : "dark" } });
   const editNote = () => tab?.kind === "note" && window.dispatchEvent(new CustomEvent("lb-edit", { detail: tab.ref }));
@@ -1022,6 +1035,7 @@ export default function Desktop({ start, onError, onLogout }) {
     ...topics.map((t) => ({ label: `Quiz zu ${topicOf(t)}`, icon: "quiz", run: () => open("quiz", "topic:" + t) })),
     ...topics.map((t) => ({ label: `Karteikarten zu ${topicOf(t)}`, icon: "cards", run: () => open("cards", "topic:" + t) })),
     { label: "Test erstellen", alt: "prüfung lückentext multiple choice", icon: "quiz", run: () => setDialog({ kind: "test" }) },
+    { label: "Assistent fragen", alt: "chat aufgaben anlegen", icon: "chat", run: () => { setLeft(true); setSide("chat"); setTimeout(() => document.querySelector(".assistent textarea")?.focus(), 60); } },
     { label: "Kalender öffnen", alt: "termine schularbeit", icon: "kal", run: () => open("calendar") },
     { label: "Schularbeit oder Termin eintragen", alt: "kalender hausübung test", icon: "plus", run: () => setDialog({ kind: "event" }) },
     { label: "Lernplan öffnen", alt: "lernplan erstellen prüfung termin", icon: "clock", run: () => open("plan") },
@@ -1052,7 +1066,7 @@ export default function Desktop({ start, onError, onLogout }) {
   };
   useEffect(() => { const f = (e) => keys.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
 
-  const app = { s, p, store, dispatch, due, tab, open, openNote, openTutor, startSession, createTest, planGo, onLogout, setDialog, setPalette,
+  const app = { s, p, store, dispatch, due, tab, open, openNote, openTutor, startSession, createTest, planGo, openTarget, onLogout, side, setSide, setDialog, setPalette,
     askCreate: (name) => setDialog({ kind: "create", name }),
     close: (id) => { const k = p.panes.findIndex((x) => x.tabs.some((t) => t.id === (id || pane.active))); if (k >= 0) dispatch({ type: "close", pane: k, id: id || pane.active }); } };
   const endDialog = () => setDialog(null);
@@ -1291,6 +1305,12 @@ const CSS = `
 @media(max-width:479px){.lb .raten kbd{display:none}.lb .raten{gap:5px}.lb .raten button{font-size:14px}.lb .kopf strong{display:none}.lb .palbtn{margin-left:auto}}
 @media(pointer:coarse){.lb .row,.lb .chips button,.lb .umschalt,.lb .chatknopf button,.lb summary,.lb .zwei button{min-height:44px}.lb .kopf{height:52px}.lb .kopf button{height:44px;min-width:40px}.lb .tabs{height:46px}.lb .zu{padding:12px 8px}.lb .btn{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.lb .tippt i,.lb .lauf{animation:none}.lb *{transition:none!important}}
+.lb .left{transition:width .15s}.lb .left.breit{width:348px}
+.lb .seitenwahl{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px 12px 6px}.lb .seitenwahl button{display:flex;align-items:center;justify-content:center;gap:7px;padding:6px;border-radius:6px;color:var(--leise)}.lb .seitenwahl button:hover{background:var(--hover)}.lb .seitenwahl [aria-pressed=true]{background:var(--hover);color:var(--stark);font-weight:500}
+.lb .assistent{flex:1;display:flex;flex-direction:column;min-height:0}.lb .assistent .log{flex:1;overflow-y:auto}.lb .assistent .msg p{white-space:pre-wrap}
+.lb .vorschlag{align-self:stretch;border:1px solid var(--linie);border-radius:8px;padding:10px 12px;background:var(--bg);overflow-wrap:break-word}.lb .vorschlag b{color:var(--stark);font-weight:600}.lb .vorschlag ul{list-style:none;color:var(--leise);font-size:14px;margin-top:2px}
+.lb .vorschlag .aktionen{margin-top:8px}.lb .vorschlag .btn.klein,.lb .btn.alle{margin:0}.lb .btn.alle{align-self:flex-start}.lb .vorschlag.verworfen{opacity:.6}
+.lb .neu-chat{color:var(--leise);font-size:14px;padding:6px 0 0}
 .lb .fotos{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}.lb .fotos>*{position:relative;display:block}.lb .fotos img{display:block;height:130px;max-width:100%;border-radius:6px;border:1px solid var(--linie)}.lb .fotos .ibtn{position:absolute;top:4px;right:4px;background:var(--leiste)}
 .lb .vorschlaege li{flex-wrap:wrap}.lb .vorschlaege li>input:not([type=checkbox]){flex:1}.lb .vorschlaege li>small{flex-basis:100%;padding-left:28px}
 .lb input[type=file]{padding:7px}

@@ -2,7 +2,7 @@
 
 Selbst gehostete Lern-App für die Familie, für Computer und Handy. Ein Container mit Web-App, REST-Schnittstelle und MCP-Zugang für OpenClaw. Alle Daten liegen in einer SQLite-Datei im Volume `daten`.
 
-**Enthalten:** Profile, Konzepte als verlinkte Notizen, Tutor-Chat mit Hilfe-Leiter, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Tutor, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
+**Enthalten:** Profile, Konzepte als verlinkte Notizen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
 
 **Noch nicht enthalten:** PDF- und Link-Import, Nutzung ohne Verbindung zum Server.
 
@@ -106,6 +106,7 @@ Alle Adressen beginnen mit `/api`. Anmeldung mit Cookie (`POST /anmelden {"passw
 | `GET, POST /profile/:id/konzepte` · `GET, PATCH, DELETE /konzepte/:id` | Konzepte mit Notiz |
 | `GET /profile/:id/alles` | alles für die Oberfläche in einer Antwort |
 | `POST, DELETE /konzepte/:id/chat` | Tutor-Chat: `{"id","text"}` senden, Gespräch neu beginnen |
+| `POST, DELETE /profile/:id/assistent` · `POST /profile/:id/assistent/:vorschlag` | Assistent: `{"id","text"}` senden, Gespräch neu beginnen, Vorschlag mit `{"ok":true}` ausführen oder mit `false` verwerfen |
 | `POST /profile/:id/quellen` · `GET, DELETE /quellen/:id` · `GET /quellen/:id/bilder/:n` | Material einlesen: `{"images":[JPEG in Base64],"text","name","hint"}`, dann den Status abfragen |
 | `POST /antworten/:id/richtig` · `DELETE /fehler/:id` | Einspruch gegen eine Bewertung, Eintrag im Fehlerprotokoll löschen |
 | `GET, POST /konzepte/:id/aufgaben` · `POST /konzepte/:id/aufgaben/erzeugen` · `GET /auftraege/:id` | Aufgabenpool, Erzeugung im Hintergrund |
