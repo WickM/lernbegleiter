@@ -1,14 +1,14 @@
 # Lernbegleiter – Home-Assistant-Add-on
 
 Die Web-App läuft auf Port **8080** (`http://<HA-IP>:8080`). Daten liegen in `/data/lernbegleiter`
-(SQLite + tägliche Sicherungen) und sind damit im HA-Backup enthalten.
+(SQLite + tägliche Sicherungen) und sind damit im HA-Backup enthalten. Während der Sicherung hält Home Assistant das Add-on kurz an.
 
 ## Optionen
 | Option | Bedeutung |
 |---|---|
 | `app_passwort` | Pflicht, mind. 10 Zeichen |
-| `mcp_token` | Token für OpenClaw-MCP (`/mcp`), mind. 24 Zeichen, leer = MCP aus. Erzeugen: `openssl rand -hex 32` |
-| `llm_url` | OpenClaw-Gateway, z. B. `http://<HA-IP>:18789`. Leer = ohne KI |
+| `mcp_token` | Token für OpenClaw-MCP (`/mcp`), mind. 24 Zeichen, nicht gesetzt = MCP aus. Erzeugen: `openssl rand -hex 32` |
+| `llm_url` | OpenClaw-Gateway, z. B. `http://<HA-IP>:18789`. Nicht gesetzt = ohne KI |
 | `llm_token` | Gateway-Token |
 | `llm_modell` | `openclaw/<agentId>` – eigener Agent ohne Shell/Schreib/Browser-Werkzeuge |
 | `aufgaben_freigeben` | KI-/MCP-Aufgaben erst nach Freigabe sichtbar |

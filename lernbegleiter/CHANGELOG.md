@@ -1,3 +1,9 @@
 # Changelog
+## 0.2.1
+- `llm_url`, `llm_token` und `mcp_token` sind jetzt wirklich optional. Vorher war `llm_url` leer vorbelegt, was Home Assistant als ungültige Adresse ablehnt.
+- Home Assistant hält das Add-on während einer Sicherung kurz an, damit die Datenbank vollständig gesichert wird.
+- Quiz und Karteikarten starten auch nach Zehntausenden Antworten schnell.
+- Notizen und Termine lassen sich wieder ändern, wenn ein verknüpftes Konzept gelöscht wurde.
+- Die Oberfläche wird komprimiert übertragen. Falsche Einstellungen melden sich im Protokoll verständlich.
 ## 0.2.0
 - Erstes Home-Assistant-Add-on (App-Stand 0.2.0).
