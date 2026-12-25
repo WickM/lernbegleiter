@@ -7,6 +7,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
 import { shrink, uid, useServer } from "./verbindung.js";
 import { TYPES, uebungen } from "./uebungen.jsx";
+import { assistent } from "./assistent.jsx";
 
 /* ───────────────────────── 1 Hilfsfunktionen ───────────────────────── */
 
@@ -183,6 +184,7 @@ const Ctx = createContext(null);
 const useApp = () => useContext(Ctx);
 
 const PATHS = {
+  chat: "M5 5h14v11h-7.500L7 20v-4H5zM8.500 9h7M8.500 12h4.500",
   kalender: "M4.500 6h15v13.500h-15zM4.500 10.500h15M8.500 3.500v4M15.500 3.500v4", kamera: "M4 8h3.500L9 5.500h6L16.500 8H20v11H4zM12 10a3.300 3.300 0 1 0 0 6.600 3.300 3.300 0 0 0 0-6.600z", bild: "M4 5h16v14H4zM4 16l4.500-4.500L13 16l2.500-2.500L20 18M15.500 8.500h.01",
   zurueck: "M15 5l-7 7 7 7", person: "M12 4.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7zM5 20c.6-3.700 3.400-5.500 7-5.500s6.400 1.800 7 5.500",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6L6 18",
@@ -452,6 +454,9 @@ function TopicView({ path }) {
 
 /* 6.4 Quiz, Test und Karteikarten: gemeinsam mit dem Computer, siehe uebungen.jsx */
 const { Quiz, TestView, CardsView } = uebungen({ useApp, Bar, Dot, Icon, relDay, num });
+
+/* Assistent: gemeinsam mit dem Computer, siehe assistent.jsx */
+const { Assistant } = assistent({ useApp, Icon });
 
 /* 6.5 Lerneinheit */
 const STEPS = ["Rückblick", "Aufwärmen", "Vorwissen", "Lücken schließen", "Quiz und Erklären", "Abschluss"];
@@ -918,8 +923,13 @@ function RulesDialog({ onClose }) {
 
 /* ───────────────────────── 9 App ───────────────────────── */
 
-const Kopf = ({ titel, zurueck, children }) => <header className="kopfzeile">
-  {zurueck && <button type="button" className="ibtn" aria-label="Zurück" onClick={zurueck}><Icon n="zurueck" size={24} /></button>}<h1>{titel}</h1>{children}</header>;
+/** Oben auf jeder Seite. Auf den Hauptseiten öffnet der Knopf links den Assistenten, sonst geht es zurück. */
+function Kopf({ titel, zurueck, children }) {
+  const { setDialog } = useApp();
+  return <header className="kopfzeile">
+    {!zurueck && <button type="button" className="ibtn chatknopf-links" aria-label="Assistent öffnen" onClick={() => setDialog({ kind: "assistent" })}><Icon n="chat" size={24} /></button>}
+    {zurueck && <button type="button" className="ibtn" aria-label="Zurück" onClick={zurueck}><Icon n="zurueck" size={24} /></button>}<h1>{titel}</h1>{children}</header>;
+}
 
 const konzepte = (p) => Object.values(p.concepts).filter((c) => c.type !== "journal");
 
@@ -1046,13 +1056,13 @@ export default function Handy({ start, onError, onLogout }) {
     window.addEventListener("popstate", f); return () => window.removeEventListener("popstate", f);
   }, []);
 
-  const push = (kind, ref = "", extra = {}, statt = false) => setNav((n) => {
+  const push = (kind, ref = "", extra = {}, statt = false) => { setDialog(null); setNav((n) => {
     const top = n.stack[n.stack.length - 1];
     if (top && top.kind === kind && top.ref === ref && kind === "note") return { ...n, stack: [...n.stack.slice(0, -1), { ...top, ...extra }] };
     return { ...n, stack: [...(statt ? n.stack.slice(0, -1) : n.stack), { key: uid(), kind, ref, ...extra }] };
-  });
+  }); };
   const back = () => setNav((n) => ({ ...n, stack: n.stack.slice(0, -1) }));
-  const goTab = (tab) => setNav({ tab, stack: [] });
+  const goTab = (tab) => { setDialog(null); setNav({ tab, stack: [] }); };
   const merke = (id) => p.concepts[id]?.type === "concept" && dispatch({ type: "patchProfile", patch: { last: id } });
   const openNote = (id) => { merke(id); push("note", id, { teil: "notiz" }); };
   const openTutor = (id) => { if (p.chats[id]?.phase === "fertig") dispatch({ type: "resetChat", id }); merke(id); push("note", id, { teil: "tutor" }); };
@@ -1066,7 +1076,16 @@ export default function Handy({ start, onError, onLogout }) {
     const f = () => setSicht(v.scale === 1 && window.innerHeight - v.height > 120 ? { top: v.offsetTop, height: v.height, bottom: "auto" } : null);
     v.addEventListener("resize", f); v.addEventListener("scroll", f); return () => { v.removeEventListener("resize", f); v.removeEventListener("scroll", f); }; }, []);
 
-  const app = { s, p, store, dispatch, due, open, openNote, openTutor, startSession, createTest, setDialog, back, goTab, onLogout, close: back, askCreate: (name) => setDialog({ kind: "create", name }) };
+  // Ziel aus einem Vorschlag des Assistenten öffnen
+  const openTarget = (x) => {
+    const c = Object.values(p.concepts).find((y) => y.sid === x.cid), ref = c ? "note:" + c.id : "topic:" + x.path;
+    if (x.target === "quiz") open("quiz", ref); else if (x.target === "karten") open("cards", ref);
+    else if (x.target === "test") createTest({ path: x.path || c?.folder || "", cids: c ? [c.id] : [], types: Object.keys(TYPES), n: x.n, min: x.minutes, feedback: "ende" });
+    else if (x.target === "tutor" && c) openTutor(c.id); else if (x.target === "notiz" && c) openNote(c.id);
+    else if (x.target === "kalender") goTab("kalender"); else if (x.target === "lernplan") open("plan"); else if (x.target === "import") open("foto");
+  };
+
+  const app = { s, p, store, dispatch, due, open, openNote, openTutor, startSession, createTest, openTarget, setDialog, back, goTab, onLogout, close: back, askCreate: (name) => setDialog({ kind: "create", name }) };
   const zu = () => setDialog(null);
   const top = nav.stack[nav.stack.length - 1];
   const leiste = !sicht && (!top || ["topic", "plan", "graph", "termin"].includes(top.kind) || (top.kind === "note" && top.teil !== "tutor"));
@@ -1086,6 +1105,7 @@ export default function Handy({ start, onError, onLogout }) {
             : rahmen("Übersicht", <TopicView path={x.ref} />)}</div>)}
       </main>
       {leiste && <nav className="leiste" aria-label="Hauptmenü">{LEISTE.map(([k, l, icon]) => <button type="button" key={k} className={k === "foto" ? "foto" : ""} aria-current={!top && nav.tab === k ? "page" : undefined} onClick={() => k === "foto" ? open("foto") : goTab(k)}><Icon n={icon} size={24} /><span>{l}</span></button>)}</nav>}
+      {dialog?.kind === "assistent" && <Modal title="Assistent" onClose={zu} className="lade"><Assistant /></Modal>}
       {dialog?.kind === "import" && <ImportDialog onClose={zu} />}
       {dialog?.kind === "topic" && <TopicDialog onClose={zu} />}
       {dialog?.kind === "create" && <CreateDialog name={dialog.name} onClose={zu} />}
@@ -1247,7 +1267,7 @@ const CSS = `
 .lb .seite{display:flex;flex-direction:column}
 .lb .kopfzeile{display:flex;align-items:center;gap:4px;min-height:56px;flex:none;padding:4px 8px 4px 16px}
 .lb .kopfzeile h1{flex:1;font-size:26px;line-height:1.15;font-weight:650;color:var(--stark);letter-spacing:-.01em}
-.lb .kopfzeile .ibtn:first-child{margin-left:-12px}.lb .kopfzeile .ibtn:first-child+h1{font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb .kopfzeile .ibtn:first-child{margin-left:-12px}.lb .kopfzeile .ibtn:first-child:not(.chatknopf-links)+h1{font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lb .ibtn{min-width:44px;min-height:44px}
 .lb .knopf{width:36px;height:36px;margin:4px;text-align:center}
 .lb .rolle{flex:1;overflow-y:auto;padding:4px 16px 28px;font-size:var(--fs);overscroll-behavior:contain}
@@ -1340,11 +1360,21 @@ const CSS = `
 
 .lb .veil{align-items:flex-end;padding:40px 0 0}.lb .modal{border-radius:18px 18px 0 0;border-width:1px 0 0;max-width:none;padding:14px 18px 20px}
 .lb .modal img{width:100%;display:block;border-radius:8px}
+.lb .chatknopf-links{color:var(--akzent)}
+/* Assistent: Leiste, die von links aufgeht */
+.lb .veil:has(.lade){align-items:stretch;justify-content:flex-start;padding:0 44px 0 0}
+.lb .lade{display:flex;flex-direction:column;max-width:420px;height:100%;max-height:none;overflow:hidden;border-width:0 1px 0 0;border-radius:0 18px 18px 0;padding:calc(10px + env(safe-area-inset-top)) 0 0;animation:lb-lade .2s ease-out}.lb .lade header{padding:0 8px 0 18px;margin-bottom:4px}
+.lb .assistent{flex:1;display:flex;flex-direction:column;min-height:0}.lb .assistent .msg p{white-space:pre-wrap}.lb .assistent .eingabe{padding-inline:14px}.lb .assistent .eingabe form{display:flex;gap:8px}.lb .assistent .chips button{max-width:100%}.lb .assistent .eingabe .warnung{margin-bottom:8px}
+.lb .vorschlag{align-self:stretch;border:1px solid var(--linie);border-radius:10px;padding:12px 14px;background:var(--bg);overflow-wrap:break-word}.lb .vorschlag b{color:var(--stark);font-weight:600}.lb .vorschlag ul{list-style:none;color:var(--leise);font-size:15px;margin-top:2px}
+.lb .vorschlag .aktionen{margin-top:10px}.lb .vorschlag .btn.klein,.lb .btn.alle{margin:0;min-height:44px}.lb .btn.alle{align-self:flex-start;flex:none}.lb .vorschlag.verworfen{opacity:.6}
+.lb .neu-chat{color:var(--leise);font-size:15px;min-height:44px;padding:0 4px}
+@media(max-height:560px){.lb .assistent .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.lb .assistent .chips button{flex:none;max-width:none}}
+@keyframes lb-lade{from{transform:translateX(-100%)}}
 @media(min-width:600px){.lb .rolle,.lb .unten,.lb .blatt,.lb .chat>*{padding-inline:max(16px,calc(50% - 320px))}.lb .rolle.voll{padding:0}}
 .lb .kopfzeile{padding-top:calc(4px + env(safe-area-inset-top))}.lb .leiste{padding-bottom:calc(6px + env(safe-area-inset-bottom))}.lb .unten{padding-bottom:calc(12px + env(safe-area-inset-bottom))}.lb .eingabe{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.lb .modal{padding-bottom:calc(20px + env(safe-area-inset-bottom))}
 .lb .vorschlaege li{flex-wrap:wrap}.lb .vorschlaege li>input:not([type=checkbox]){flex:1}.lb .vorschlaege li>small{flex-basis:100%;padding-left:28px}.lb .funde small{display:block}
 .lb .fotoleiste{flex-wrap:wrap}
 .meldung{bottom:calc(86px + env(safe-area-inset-bottom))!important;z-index:60!important;width:max-content}
 .lb .raten kbd{display:none}.lb .raten button{padding:0 2px;font-size:clamp(14px,4.2vw,16px)}.lb .qkopf .tn{white-space:nowrap}.lb .rolle>.warnung{margin-bottom:12px}.lb .rolle.blatt>.muted{margin-top:12px}
-@media(prefers-reduced-motion:reduce){.lb .tippt i,.lb .lauf,.lb .scan i{animation:none}.lb *{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.lb .tippt i,.lb .lauf,.lb .scan i,.lb .lade{animation:none}.lb *{transition:none!important}}
 `;
