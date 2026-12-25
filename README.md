@@ -20,6 +20,10 @@ curl http://127.0.0.1:8080/api/status
 
 Danach öffnest du auf dem Server `http://127.0.0.1:8080`. Mit `BEISPIELDATEN=ja` gibt es ein Profil „Kind 1“ zum Ausprobieren.
 
+### In Home Assistant
+
+Unter Einstellungen, Add-ons, Add-on-Store dieses Repository hinzufügen: `https://github.com/WickM/lernbegleiter`. Danach „Lernbegleiter“ installieren und `app_passwort` setzen. Die übrigen Einstellungen stehen in [lernbegleiter/DOCS.md](lernbegleiter/DOCS.md).
+
 ## Am Handy
 
 Der Container ist absichtlich nur vom Server selbst erreichbar. Mit Tailscale auf Server und Handys gibst du ihn im privaten Netz mit HTTPS frei:
@@ -145,5 +149,7 @@ npm test
 npm run check
 npm start        # braucht APP_PASSWORT in der Umgebung
 ```
+
+Jeder Pull Request läuft auf GitHub durch die Tests und startet das Add-on-Image einmal wie in Home Assistant (`test/container.sh`). Von `main` wird es danach veröffentlicht. Für eine neue Version die Nummer in `package.json`, `lernbegleiter/config.yaml` und `lernbegleiter/CHANGELOG.md` erhöhen.
 
 Der Server in `src/` läuft als TypeScript ohne Build-Schritt. In `mockups/` liegen die ersten Entwürfe der Oberfläche mit Beispieldaten.

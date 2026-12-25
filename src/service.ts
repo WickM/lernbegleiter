@@ -69,6 +69,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   /** Leere cids heißt alles aus dem Ordner oder Fach. */
   const scope = (cs: Concept[], x: { path: string; cids: string[] }) => cs.filter((c) => (x.cids.length ? x.cids.includes(c.id) : inPath(c, x.path)));
   const own = (pid: string, cids: string[]) => { const known = new Set(all("SELECT id FROM concepts WHERE profile = ?", pid).map((r) => r.id)); if (cids.some((c) => !known.has(c))) throw new AppError(400, "Ein Konzept gehört nicht zu diesem Profil."); };
+  /** Nur neue Verweise prüfen: Ein gelöschtes Konzept darf in alten Einträgen stehen, sonst ließen sie sich nicht mehr ändern. */
+  const added = (now: string[], before: string[]) => now.filter((c) => !before.includes(c));
   const unique = <T>(f: () => T, message: string): T => { try { return f(); } catch (e) { if (/UNIQUE/.test(String(e))) throw new AppError(409, message); throw e; } };
 
   const plans = (pid: string) => all("SELECT * FROM plans WHERE profile = ? ORDER BY end", pid).map(toPlan);
@@ -76,12 +78,12 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     ON CONFLICT (id) DO UPDATE SET eventId = excluded.eventId, path = excluded.path, cids = excluded.cids, end = excluded.end, minutes = excluded.minutes, days = excluded.days, items = excluded.items, missing = excluded.missing`,
     p.id, pid, p.eventId, p.path, JSON.stringify(p.cids), p.end, p.minutes, JSON.stringify(p.days), JSON.stringify(p.items), p.missing); return p; };
   /** Rechnet einen Plan (neu). Erledigte Schritte bleiben, andere Pläne belegen ihre Minuten. */
-  const makePlan = (p: Profile, x: Omit<Plan, "items" | "missing"> & { items?: Step[] }) => {
+  const makePlan = (p: Profile, x: Omit<Plan, "items" | "missing"> & { items?: Step[] }, mayBeEmpty = false) => {
     const busy: Record<string, number> = {};
     plans(p.id).filter((q) => q.id !== x.id).flatMap((q) => q.items).filter((s) => !s.done).forEach((s) => { busy[s.day] = (busy[s.day] ?? 0) + s.min; });
     const kept = (x.items ?? []).filter((s) => s.done);
     const cs = scope(concepts(p.id), x);
-    if (!cs.length) throw new AppError(400, "Zu diesem Thema gibt es noch keine Konzepte.");
+    if (!cs.length && !mayBeEmpty) throw new AppError(400, "Zu diesem Thema gibt es noch keine Konzepte.");
     const b = buildPlan(cs, { start: day0(), end: x.end, minutes: x.minutes, days: x.days, busy, rules: p.rules, newId: randomUUID });
     const items = [...kept, ...b.items.filter((s) => !kept.some((k) => k.kind === s.kind && k.cid === s.cid))].sort((a, c) => a.day.localeCompare(c.day));
     return savePlan(p.id, { ...x, items, missing: b.missing });
@@ -93,8 +95,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   /** Schwächste Konzepte zuerst, reihum je eine Aufgabe und dabei die Typen gemischt. Lange nicht gefragte Aufgaben zuerst. */
   const pick = (cs: Concept[], ts: TaskType[], n: number) => {
     const queues = [...cs].sort((a, b) => a.mastery - b.mastery).map((c) => {
-      const xs = all(`SELECT t.id, t.t FROM tasks t LEFT JOIN (SELECT task, MAX(created) AS last FROM answers GROUP BY task) a ON a.task = t.id
-        WHERE t.cid = ? AND t.status = 'aktiv' ORDER BY COALESCE(a.last, ''), t.created`, c.id).filter((x) => ts.includes(x.t));
+      const xs = all(`SELECT t.id, t.t FROM tasks t WHERE t.cid = ? AND t.status = 'aktiv'
+        ORDER BY COALESCE((SELECT MAX(created) FROM answers WHERE task = t.id), ''), t.created`, c.id).filter((x) => ts.includes(x.t));
       const by = ts.map((t) => xs.filter((x) => x.t === t)); const out: string[] = [];
       while (by.some((q) => q.length)) by.forEach((q) => { const x = q.shift(); if (x) out.push(x.id); });
       return out;
@@ -210,7 +212,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       return service.concept(id);
     },
     updateConcept(id: string, x: z.output<typeof Input.conceptPatch>) {
-      const c = { ...concept(id), ...x }; own(c.profile, c.prereq);
+      const old = concept(id), c = { ...old, ...x }; own(c.profile, added(c.prereq, old.prereq));
       if (c.prereq.includes(id)) throw new AppError(400, "Ein Konzept kann nicht seine eigene Voraussetzung sein.");
       unique(() => run("UPDATE concepts SET title = ?, path = ?, body = ?, source = ?, tags = ?, prereq = ? WHERE id = ?", c.title, c.path, c.body, c.source, JSON.stringify(c.tags), JSON.stringify(c.prereq), id), `„${c.title}“ gibt es in diesem Profil schon.`);
       return service.concept(id);
@@ -385,12 +387,12 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     /** Ein verschobener Termin rechnet seinen Lernplan neu. */
     updateEvent(id: string, x: z.output<typeof Input.eventPatch>) {
       const row = get("SELECT * FROM events WHERE id = ?", id); if (!row) throw missing("Termin");
-      const old = toEvent(row), e = { ...old, ...x }; own(row.profile, e.cids);
+      const old = toEvent(row), e = { ...old, ...x }; own(row.profile, added(e.cids, old.cids));
       return tx(db, () => {
         run("UPDATE events SET title = ?, kind = ?, day = ?, path = ?, cids = ?, note = ?, done = ? WHERE id = ?", e.title, e.kind, e.day, e.path, JSON.stringify(e.cids), e.note, Number(e.done), id);
         const p = profile(row.profile), end = addDays(e.day, -1);
         const scope = e.path !== old.path || JSON.stringify(e.cids) !== JSON.stringify(old.cids);
-        if ((e.day !== old.day || scope) && end >= day0()) plans(p.id).filter((q) => q.eventId === id).forEach((q) => makePlan(p, { ...q, end, ...(scope ? { path: e.path, cids: e.cids } : {}) }));
+        if ((e.day !== old.day || scope) && end >= day0()) plans(p.id).filter((q) => q.eventId === id).forEach((q) => makePlan(p, { ...q, end, ...(scope ? { path: e.path, cids: e.cids } : {}) }, !scope));
         const { profile: _, ...out } = e as Row; return out;
       });
     },

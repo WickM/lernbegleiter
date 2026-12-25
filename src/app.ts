@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import compression from "compression";
 import express from "express";
 import { apiRouter, errorHandler } from "./api.ts";
 import type { Config } from "./config.ts";
@@ -10,9 +11,13 @@ export function createApp(service: Service, cfg: Config) {
   app.disable("x-powered-by");
   app.set("trust proxy", "loopback, linklocal, uniquelocal"); // erkennt HTTPS hinter Tailscale oder einem Reverse Proxy
   app.use((_q, s, next) => { s.set({ "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" }); next(); });
+  app.use(compression());
   app.use("/api", (_q, s, next) => { s.set("Cache-Control", "no-store"); next(); }, apiRouter(service, cfg));
   if (cfg.mcpToken) app.use("/mcp", mcpRouter(service, cfg.mcpToken));
-  app.use(express.static(fileURLToPath(new URL("../web", import.meta.url))));
+  app.use(express.static(fileURLToPath(new URL("../web", import.meta.url)), {
+    // Schriften tragen einen Hash im Namen und ändern sich nie. Alles andere fragt der Browser nach.
+    setHeaders: (s, file) => { if (/[\\/]schrift[\\/]/.test(file)) s.setHeader("Cache-Control", "public, max-age=31536000, immutable"); },
+  }));
   app.use(errorHandler);
   return app;
 }

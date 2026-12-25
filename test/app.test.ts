@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -207,4 +208,67 @@ test("Assistent: schlägt vor, speichert erst nach Bestätigung, einmal", async 
   assert.equal(m.suggestions.length, 2); assert.match(m.text, /noch einmal genauer/); assert.equal(m.suggestions[1].open.target, "quiz"); await tap(m.suggestions[0].id, false); await tap(m.suggestions[0].id); assert.equal((await list("termine")).length, 2);
   assert.equal((await list("alles") as any).assistant.length, 6); next = 500; assert.equal((await say("x", [])).status, 502); assert.equal((await list("alles") as any).assistant.length, 6);
   assert.equal((await call("DELETE", `/api/profile/${pid}/assistent`)).status, 204); const none = await setup(); assert.equal((await none.call("POST", `/api/profile/${none.pid}/assistent`, { id: mid, text: "x" })).status, 503);
+});
+
+test("Ohne Anmeldung ist nur der Status offen", async () => {
+  const { call, pid, id } = await setup(), c = id("Chlorophyll"), x = crypto.randomUUID();
+  assert.equal((await call("GET", "/api/status", undefined, {})).status, 200);
+  const routes: [string, string][] = [["GET", "/info"], ["GET", "/profile"], ["POST", "/profile"], ["GET", `/profile/${pid}`], ["PATCH", `/profile/${pid}`], ["DELETE", `/profile/${pid}?name=Kind%201`], ["GET", `/profile/${pid}/export`], ["GET", `/profile/${pid}/alles`], ["POST", `/profile/${pid}/quellen`], ["GET", `/quellen/${x}/bilder/0`],
+    ["GET", `/konzepte/${c}`], ["PATCH", `/konzepte/${c}`], ["DELETE", `/konzepte/${c}`], ["GET", `/konzepte/${c}/aufgaben`], ["POST", `/konzepte/${c}/chat`], ["POST", `/profile/${pid}/assistent`], ["POST", `/profile/${pid}/durchlaeufe`], ["GET", `/profile/${pid}/termine`], ["DELETE", `/termine/${x}`], ["GET", `/profile/${pid}/lernplaene`], ["GET", "/gibtesnicht"]];
+  for (const [m, p] of routes) assert.equal((await call(m, "/api" + p, undefined, {})).status, 401, `${m} ${p}`);
+  assert.equal((await call("GET", `/api/profile/${pid}`)).status, 200);
+});
+
+test("Ungültige Anfragen geben 400 oder 404, nie 500", async () => {
+  const { call, url, pid, id } = await setup(), x = crypto.randomUUID();
+  assert.equal((await fetch(url + "/api/profile", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}`, "content-type": "application/json" }, body: "{kaputt" })).status, 400);
+  assert.equal((await call("POST", "/api/anmelden")).status, 400);
+  assert.equal((await call("POST", "/api/profile", { name: "" })).status, 400);
+  assert.equal((await call("PATCH", `/api/konzepte/${id("Chlorophyll")}`, { prereq: [id("Chlorophyll")] })).status, 400);
+  assert.equal((await call("GET", `/api/quellen/${x}/bilder/abc`)).status, 404);
+  for (const p of [`/profile/${x}`, `/profile/${x}/alles`, `/konzepte/${x}`, `/durchlaeufe/${x}`, `/auftraege/${x}`, `/quellen/${x}`, "/gibtesnicht"]) assert.equal((await call("GET", "/api" + p)).status, 404, p);
+  assert.equal((await call("POST", `/api/profile/${pid}/konzepte`, { title: "Zu groß", path: "", body: "x".repeat(1_100_000) })).status, 413);
+});
+
+test("Gelöschtes Konzept: Notiz und Termin, die darauf verweisen, bleiben änderbar", async () => {
+  const { call, pid, id } = await setup(), chl = id("Chlorophyll"), licht = id("Lichtreaktion");
+  const e = (await call("POST", `/api/profile/${pid}/termine`, { title: "Test", kind: "test", day: "2027-01-20", path: "Biologie", cids: [chl] })).body;
+  assert.equal((await call("POST", `/api/profile/${pid}/lernplaene`, { eventId: e.id })).status, 201);
+  assert.equal((await call("DELETE", `/api/konzepte/${chl}`)).status, 204);
+  assert.equal((await call("PATCH", `/api/konzepte/${licht}`, { body: "Neu" })).body.body, "Neu");
+  assert.equal((await call("PATCH", `/api/termine/${e.id}`, { done: true })).body.done, true);
+  assert.equal((await call("PATCH", `/api/termine/${e.id}`, { day: "2027-01-22" })).status, 200);
+  assert.equal((await call("GET", `/api/profile/${pid}/lernplaene`)).body.find((p: any) => p.eventId === e.id).end, "2027-01-21");
+  // Neue Verweise auf Unbekanntes bleiben verboten.
+  assert.equal((await call("PATCH", `/api/konzepte/${licht}`, { prereq: [chl, crypto.randomUUID()] })).status, 400);
+});
+
+test("Lange nicht gefragte Aufgaben kommen zuerst", async () => {
+  const { call, pid, id, clock } = await setup(), q = { mode: "quiz", cids: [id("Brüche addieren")], types: ["rechnen"], n: 1 };
+  const next = async () => { const r = (await call("POST", `/api/profile/${pid}/durchlaeufe`, q)).body, t = r.tasks[0].id; await call("POST", `/api/durchlaeufe/${r.id}/antworten`, { task: t, answer: "1" }); clock.now = new Date(clock.now.getTime() + 60_000); return t; };
+  const [a, b, c] = [await next(), await next(), await next()]; assert.notEqual(a, b); assert.equal(a, c);
+});
+
+test("Datenbank: Stand 0.2.0 wird übernommen, eine neuere Version abgelehnt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
+  createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05 } });
+  db.exec("DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
+  db = openDb(dir); assert.equal((db.prepare("SELECT name FROM profiles").get() as any).name, "Alt"); assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers_task'").get());
+  db.exec("PRAGMA user_version = 999"); db.close(); assert.throws(() => openDb(dir), /neueren Version/);
+});
+
+test("Sicherung: abgebrochene Kopie zählt nicht, Wiederherstellen bringt den alten Stand", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lb-")), db = openDb(dir), to = join(dir, "sicherungen"), add = (n: string) => db.prepare("INSERT INTO profiles (id, name, level, goal, minutes, rules, created) VALUES (?, ?, 'einfach', '', 15, '{}', '')").run(n, n);
+  mkdirSync(to); writeFileSync(join(to, "unfertig.db"), "halb"); add("vorher"); backup(db, dir, "2027-01-01"); assert.deepEqual(readdirSync(to), ["lernbegleiter-2027-01-01.db"]);
+  add("nachher"); db.close();
+  const go = (day: string) => spawnSync(process.execPath, ["src/wiederherstellen.ts", day], { env: { ...process.env, DATEN_ORDNER: dir }, encoding: "utf8" });
+  assert.equal(go("2026-01-01").status, 1); const r = go("2027-01-01"); assert.equal(r.status, 0, r.stderr);
+  const back = openDb(dir); assert.deepEqual(back.prepare("SELECT name FROM profiles").all().map((x: any) => x.name), ["vorher"]); back.close();
+});
+
+test("Einstellungen: Tippfehler werden beim Start erklärt", () => {
+  const old = process.env, load = (x: Record<string, string>) => { process.env = { APP_PASSWORT: PASSWORD, ...x }; try { return loadConfig(); } finally { process.env = old; } };
+  assert.equal(load({}).llm, null); assert.equal(load({ LLM_URL: "http://openclaw:18789/v1/" }).llm!.url, "http://openclaw:18789");
+  assert.throws(() => load({ LLM_URL: "openclaw:18789" }), /LLM_URL/); assert.throws(() => load({ LLM_URL: "http://x", LLM_ZEITLIMIT_SEK: "zwei" }), /ZEITLIMIT/);
+  assert.throws(() => load({ TZ: "Europe/Wien" }), /Zeitzone/); assert.throws(() => load({ PORT: "acht" }), /PORT/); assert.throws(() => load({ MCP_TOKEN: "kurz" }), /24 Zeichen/);
 });
