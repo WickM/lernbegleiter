@@ -3,8 +3,9 @@
 set -eu
 image=$1 name=lernbegleiter-test-$$ port=${PORT:-18080} dir=$(mktemp -d)
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker run --rm --entrypoint rm -v "$dir:/data" "$image" -rf /data/lernbegleiter >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
-fail() { echo "FEHLER: $1" >&2; docker logs "$name" >&2 2>/dev/null || true; exit 1; }
+fail() { echo "FEHLER: $1" >&2; docker logs "$name" >&2 2>&1 || true; exit 1; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+chmod 755 "$dir" # mktemp legt den Ordner nur für den eigenen Benutzer an, /data in Home Assistant ist für alle lesbar
 url=http://127.0.0.1:$port
 
 # Ohne Passwort startet nichts, und das Protokoll sagt warum.
