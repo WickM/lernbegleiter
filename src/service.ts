@@ -131,7 +131,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const folders = [...new Set(concepts(p.id).filter((c) => c.type !== "journal").map((c) => c.path))];
       const x = await o.ai!.readSource(all("SELECT data FROM images WHERE source = ? ORDER BY n", id).map((i) => Buffer.from(i.data)), r.text, p.level, folders, r.hint);
       run("UPDATE sources SET status = 'fertig', text = ?, path = ?, proposals = ?, pages = ? WHERE id = ?", x.text, x.path, JSON.stringify(x.proposals.map((y) => ({ ...y, page: y.page - 1 }))), JSON.stringify(x.pages.map((y) => ({ ...y, page: y.page - 1 }))), id);
-    } catch (e) { run("UPDATE sources SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), id); }
+    } catch (e) { console.warn("Material nicht gelesen:", (e as Error).message); run("UPDATE sources SET status = 'fehler', message = 'Das Lesen hat nicht geklappt. Bitte versuch es gleich noch einmal.' WHERE id = ?", id); }
   };
 
   let working = false;

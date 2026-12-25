@@ -186,8 +186,10 @@ export function createStore(reducer, start, onError) {
 
     /* Material lesen. images: JPEG als Base64 ohne Vorspann, siehe shrink(). */
     async readSource({ images = [], text = "", name = "", hint = "" }, stopped = () => false) {
-      const id = uid(); let r = await api("POST", `/profile/${state.active}/quellen`, { id, images, text, name, hint });
-      while (r.status === "wartet" && !stopped()) { await new Promise((ok) => setTimeout(ok, 1500)); if (!stopped()) r = await api("GET", `/quellen/${id}`); }
+      // Geht am Handy der Bildschirm aus, reißt die Verbindung kurz ab. Dieselbe id zweimal zu senden schadet nicht.
+      const patient = async (f) => { for (let n = 0; ; n++) try { return await f(); } catch (e) { if (e.status !== 0 || n >= 6 || stopped()) throw e; await new Promise((ok) => setTimeout(ok, 1500 * (n + 1))); } };
+      const id = uid(), pid = state.active; let r = await patient(() => api("POST", `/profile/${pid}/quellen`, { id, images, text, name, hint }));
+      while (r.status === "wartet" && !stopped()) { await new Promise((ok) => setTimeout(ok, 1500)); if (!stopped()) r = await patient(() => api("GET", `/quellen/${id}`)); }
       if (r.status === "fehler") { api("DELETE", `/quellen/${id}`).catch(() => {}); throw new ApiFehler(502, r.message); }
       return r;
     },

@@ -3,8 +3,12 @@ import "@fontsource-variable/inter";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Desktop from "./desktop.jsx";
+import Handy from "./handy.jsx";
 import { api, load, setOnLogout } from "./verbindung.js";
 import "./start.css";
+
+/** Handy: Touch-Gerät mit kurzer Seite unter 600 px, auch quer gehalten, oder ein schmales Fenster. */
+const isPhone = () => window.innerWidth < 700 || (matchMedia("(pointer:coarse)").matches && Math.min(screen.width, screen.height) < 600);
 
 /** Ein Quiz oder Test läuft nach dem Neuladen nicht weiter. Solche Tabs gehen darum nicht wieder auf. */
 const tidy = (s) => ({ ...s, profiles: Object.fromEntries(Object.entries(s.profiles).map(([id, p]) => {
@@ -41,6 +45,9 @@ function Start() {
     catch (e) { setX(e.status === 401 ? { view: "anmelden" } : { view: "fehler", text: e.message }); }
   }, []);
   useEffect(() => { setOnLogout(() => setX({ view: "anmelden" })); begin(); }, []);
+  // Wird das Fenster schmal oder breit gezogen, wechselt die Oberfläche mit frischem Stand.
+  const [phone, setPhone] = useState(isPhone);
+  useEffect(() => { let t; const f = () => { clearTimeout(t); t = setTimeout(() => { if (isPhone() !== phone) { setPhone(!phone); setX((o) => (o.view === "app" ? { view: "laden" } : o)); begin(); } }, 250); }; addEventListener("resize", f); return () => { clearTimeout(t); removeEventListener("resize", f); }; }, [phone]);
   const onError = (e) => { clearTimeout(timer.current); setToast(e.message); timer.current = setTimeout(() => setToast(null), 7000); };
   const onLogout = async () => { try { await api("POST", "/abmelden"); setX({ view: "anmelden" }); } catch (e) { onError(e); } };
   return <>
@@ -48,7 +55,7 @@ function Start() {
     {x.view === "fehler" && <div className="start"><h1>Lernbegleiter</h1><p role="alert">{x.text}</p><button type="button" onClick={begin}>Noch einmal versuchen</button></div>}
     {x.view === "anmelden" && <Login onDone={begin} />}
     {x.view === "neu" && <FirstProfile onDone={begin} />}
-    {x.view === "app" && <Desktop start={x.start} onError={onError} onLogout={onLogout} />}
+    {x.view === "app" && (phone ? <Handy start={x.start} onError={onError} onLogout={onLogout} /> : <Desktop start={x.start} onError={onError} onLogout={onLogout} />)}
     {toast && <div className="meldung" role="alert">{toast}<button type="button" aria-label="Meldung schließen" onClick={() => setToast(null)}>×</button></div>}
   </>;
 }
