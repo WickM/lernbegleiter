@@ -4,8 +4,12 @@ on:
     branches: [main]
     paths: ["lernbegleiter/**", "src/**", "oberflaeche/**", "package*.json", ".github/workflows/addon.yml"]
   workflow_dispatch:
-concurrency: { group: addon-${{ github.ref }}, cancel-in-progress: true }
-permissions: { contents: read, packages: write }
+concurrency:
+  group: addon-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  packages: write
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -16,7 +20,10 @@ jobs:
       - id: v
         run: echo "v=$(grep '^version:' lernbegleiter/config.yaml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
-        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v5
         with:
           context: .
