@@ -1,10 +1,10 @@
-# Lernbegleiter-Server, Stufe 1
+# Lernbegleiter
 
-Ein Container mit REST-Schnittstelle, MCP-Zugang für OpenClaw und einer schlanken Web-App. Alle Daten liegen in einer SQLite-Datei im Volume `daten`.
+Selbst gehostete Lern-App für die Familie, für Computer und Handy. Ein Container mit Web-App, REST-Schnittstelle und MCP-Zugang für OpenClaw. Alle Daten liegen in einer SQLite-Datei im Volume `daten`.
 
-**Enthalten:** Profile, Konzepte, Aufgabenpool mit Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender, Lernpläne, Aufgaben erzeugen und offene Antworten bewerten über OpenClaw.
+**Enthalten:** Profile, Konzepte als verlinkte Notizen, Tutor-Chat mit Hilfe-Leiter, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Tutor, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
 
-**Noch nicht enthalten:** Tutor-Chat, Foto- und PDF-Import, die volle Oberfläche aus den Mockups, Nutzung ohne Verbindung zum Server.
+**Noch nicht enthalten:** PDF- und Link-Import, Nutzung ohne Verbindung zum Server.
 
 ## Starten
 
@@ -13,7 +13,7 @@ Du brauchst Docker mit Compose.
 ```bash
 cp .env.beispiel .env
 openssl rand -hex 32        # Ergebnis bei MCP_TOKEN eintragen
-nano .env                   # APP_PASSWORT und LLM_TOKEN eintragen
+nano .env                   # APP_PASSWORT, LLM_URL und LLM_TOKEN eintragen
 docker compose up -d --build
 curl http://127.0.0.1:8080/api/status
 ```
@@ -40,13 +40,38 @@ Der Server nutzt die OpenAI-kompatible Schnittstelle des Gateways. Sie ist in Op
 }
 ```
 
-`LLM_URL` hängt davon ab, wo OpenClaw läuft:
+### Fall A: OpenClaw ist ein Container auf demselben Server
 
-| OpenClaw läuft | `LLM_URL` | Zu beachten |
-|---|---|---|
-| als Container im selben Docker-Netz | `http://<containername>:18789` | beide Dienste in ein gemeinsames Netz legen |
-| direkt auf demselben Server | `http://host.docker.internal:18789` | Das Gateway hört ab Werk nur auf `loopback`, das erreicht ein Container nicht. `gateway.bind` muss die Docker-Adresse des Servers einschließen (`custom` oder `lan`), und die Firewall sollte den Port nach außen sperren |
-| auf einem anderen Rechner | dessen Adresse im VPN | `gateway.bind: "tailnet"` |
+Beide Container brauchen ein gemeinsames Docker-Netz. So findest du Namen und Netz von OpenClaw:
+
+```bash
+docker ps --format '{{.Names}}  {{.Networks}}'
+```
+
+Trage beides in `.env` ein, hier mit dem Container `openclaw` im Netz `openclaw_default`:
+
+```bash
+LLM_URL=http://openclaw:18789
+COMPOSE_FILE=compose.yaml:compose.openclaw-netz.yaml
+OPENCLAW_NETZ=openclaw_default
+```
+
+### Fall B: OpenClaw hat eine eigene Adresse im Heimnetz
+
+```bash
+LLM_URL=http://192.168.1.50:18789   # Adresse von OpenClaw
+ADRESSE=192.168.1.20                # Adresse dieses Servers, nur für MCP nötig
+```
+
+Der Weg zwischen den beiden ist dann unverschlüsselt. Im eigenen Heimnetz ist das vertretbar, im Gäste-WLAN nicht.
+
+### Für beide Fälle
+
+`gateway.bind` darf in OpenClaw nicht auf `loopback` stehen, sonst erreicht es kein anderer Container. Nach `docker compose up -d` prüfst du die Verbindung so. Die Ausgabe `200` heißt, dass das Gateway antwortet:
+
+```bash
+docker compose exec lernbegleiter node -e "fetch(process.env.LLM_URL + '/v1/models', { headers: { authorization: 'Bearer ' + process.env.LLM_TOKEN } }).then(r => console.log(r.status), e => console.log(e.cause?.code || e.message))"
+```
 
 **Wichtig:** Das Gateway-Token gibt laut OpenClaw vollen Zugriff auf das Gateway. Es gehört nur in `.env`. Über den Lernbegleiter erreichen Texte von Kindern und Schulmaterial den Agenten. Lege dafür in OpenClaw einen eigenen Agenten ohne Shell-, Schreib- und Browser-Werkzeuge an und trage ihn als `LLM_MODELL=openclaw/<agentId>` ein. Lass ihm ein harmloses Lese-Werkzeug, denn ganz ohne Werkzeuge bricht OpenClaw den Lauf ab.
 
@@ -59,14 +84,14 @@ So kannst du OpenClaw zum Beispiel sagen: „Trag am 12. Jänner die Mathe-Schul
 ```json5
 {
   mcp: { servers: { lernbegleiter: {
-    url: "http://127.0.0.1:8080/mcp",
+    url: "http://lernbegleiter:8080/mcp", // Fall B: http://192.168.1.20:8080/mcp
     transport: "streamable-http",
     headers: { Authorization: "Bearer ${MCP_TOKEN}" },
   } } },
 }
 ```
 
-`MCP_TOKEN` muss auch in der Umgebung von OpenClaw gesetzt sein. Läuft OpenClaw im Container, lautet die Adresse `http://lernbegleiter:8080/mcp`. Prüfen: `openclaw mcp doctor lernbegleiter --probe`.
+`MCP_TOKEN` muss auch in der Umgebung von OpenClaw gesetzt sein. Prüfen: `openclaw mcp doctor lernbegleiter --probe`.
 
 Werkzeuge: `profile_auflisten`, `heute`, `lernstand`, `konzepte_suchen`, `konzept_lesen`, `konzept_anlegen`, `aufgaben_hinzufuegen`, `termine_auflisten`, `termin_eintragen`, `lernplan_erstellen`. Löschen und Mastery setzen geht über MCP nicht. Gib diese Werkzeuge nicht dem Agenten, der als `LLM_MODELL` eingetragen ist.
 
@@ -79,11 +104,15 @@ Alle Adressen beginnen mit `/api`. Anmeldung mit Cookie (`POST /anmelden {"passw
 | `GET, POST /profile` · `GET, PATCH, DELETE /profile/:id` | Profile, `rules` enthält Schwellen und Punkte. Löschen mit `?name=` bestätigen |
 | `GET /profile/:id/heute` · `/lernstand` · `/export` | Tagesübersicht, Stand, vollständiger Export |
 | `GET, POST /profile/:id/konzepte` · `GET, PATCH, DELETE /konzepte/:id` | Konzepte mit Notiz |
+| `GET /profile/:id/alles` | alles für die Oberfläche in einer Antwort |
+| `POST, DELETE /konzepte/:id/chat` | Tutor-Chat: `{"id","text"}` senden, Gespräch neu beginnen |
+| `POST /profile/:id/quellen` · `GET, DELETE /quellen/:id` · `GET /quellen/:id/bilder/:n` | Material einlesen: `{"images":[JPEG in Base64],"text","name","hint"}`, dann den Status abfragen |
+| `POST /antworten/:id/richtig` · `DELETE /fehler/:id` | Einspruch gegen eine Bewertung, Eintrag im Fehlerprotokoll löschen |
 | `GET, POST /konzepte/:id/aufgaben` · `POST /konzepte/:id/aufgaben/erzeugen` · `GET /auftraege/:id` | Aufgabenpool, Erzeugung im Hintergrund |
 | `POST /aufgaben/:id/melden` · `/freigeben` · `DELETE /aufgaben/:id` | Aufgabe aus dem Umlauf nehmen, freigeben, löschen |
 | `POST /profile/:id/durchlaeufe` | `{"mode":"karten"\|"quiz"\|"test","path","cids","types","n","due"}` |
 | `POST /durchlaeufe/:id/antworten` · `/abschliessen` · `GET /durchlaeufe/:id` | `{"id","task","answer"}`. Dieselbe `id` zählt nur einmal |
-| `GET, POST /profile/:id/termine` · `PATCH, DELETE /termine/:id` | Kalender. Verschieben rechnet den Lernplan neu |
+| `GET, POST /profile/:id/termine` · `PATCH, DELETE /termine/:id` | Kalender. Ändern sich Datum oder Stoff, rechnet der Lernplan neu |
 | `GET, POST /profile/:id/lernplaene` · `PATCH /lernplaene/:id/schritte/:schritt` · `DELETE /lernplaene/:id` | Lernpläne, mit `eventId` zu einem Termin |
 
 Felder der Aufgabentypen stehen in `src/tasks.ts`, die der Eingaben in `src/service.ts` unter `Input`.
@@ -106,4 +135,14 @@ docker compose up -d
 
 ## Entwickeln
 
-Node 22.18 oder neuer. `npm install`, `npm test`, `npm run check`. TypeScript läuft ohne Build-Schritt.
+Node 22.18 oder neuer.
+
+```bash
+npm install
+npm run web      # baut die Oberfläche aus oberflaeche/ nach web/
+npm test
+npm run check
+npm start        # braucht APP_PASSWORT in der Umgebung
+```
+
+Der Server in `src/` läuft als TypeScript ohne Build-Schritt. In `mockups/` liegen die ersten Entwürfe der Oberfläche mit Beispieldaten.

@@ -1,12 +1,12 @@
 services:
   lernbegleiter:
     build: .
-    image: lernbegleiter:0.1
+    image: lernbegleiter:0.2
     restart: unless-stopped
     env_file: .env
     ports:
-      # Nur vom Server selbst erreichbar. HTTPS und Zugriff von außen übernimmt Tailscale oder ein Reverse Proxy.
-      - "127.0.0.1:8080:8080"
+      # Ab Werk nur vom Server selbst erreichbar, siehe ADRESSE in .env.beispiel.
+      - "${ADRESSE:-127.0.0.1}:8080:8080"
     volumes:
       - daten:/daten
     extra_hosts:

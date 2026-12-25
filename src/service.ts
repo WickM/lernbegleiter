@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { Ai } from "./ai.ts";
+import { move, setSection, startChat, type Chat, type Message } from "./tutor.ts";
 import { tx } from "./db.ts";
-import { addDays, applyAnswer, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
+import { addDays, applyAnswer, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
 import { gradeTask, publicTask, questionOf, RATINGS, solutionOf, TaskSchema, TYPES, WEIGHT, type Task, type TaskType } from "./tasks.ts";
 
 /** Alle Abläufe der App. REST und MCP rufen dieselben Funktionen auf. */
@@ -17,28 +18,31 @@ const name = z.string().trim().min(1).max(120);
 const day = z.string().refine(isDate, "Datum bitte als JJJJ-MM-TT.");
 const path = z.string().trim().max(200).transform((p) => p.split("/").map((x) => x.trim()).filter(Boolean).join("/"));
 const ids = z.array(z.string().max(120)).max(200);
-const level = z.enum(["einfach", "normal", "detailliert"]);
+const level = z.enum(["einfach", "mittel", "fach"]);
+const id = z.uuid().optional();
 const days = z.array(z.boolean()).length(7).refine((d) => d.some(Boolean), "Mindestens ein Lerntag.");
 const types = z.array(z.enum(TYPES as [TaskType, ...TaskType[]])).min(1);
 const RulesSchema = z.object({ safe: z.number().min(0.05).max(0.95), master: z.number().max(1), gain: z.number().min(0.01).max(0.5), loss: z.number().min(0).max(0.5) }).refine((r) => r.master > r.safe, "„gemeistert“ muss über „sicher“ liegen.");
 
 export const Input = {
-  profile: z.object({ name, level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
-  profilePatch: z.object({ name, level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
-  concept: z.object({ title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]) }),
+  profile: z.object({ id, name, age: z.string().max(40).default(""), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
+  profilePatch: z.object({ name, age: z.string().max(40), level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
+  concept: z.object({ id, title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]), type: z.enum(["concept", "journal"]).default("concept"), sourceId: z.uuid().nullable().default(null), pages: z.array(z.number().int().min(0).max(7)).max(8).default([]), generate: z.boolean().default(false) }),
   conceptPatch: z.object({ title: name, path, body: z.string().max(50_000), source: z.string().max(300), tags: z.array(z.string().max(60)).max(20), prereq: ids }).partial(),
   generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES) }),
   run: z.object({ mode: z.enum(["quiz", "test", "karten"]), path: path.default(""), cids: ids.default([]), types: types.optional(), n: z.number().int().min(1).max(50).default(8), due: z.boolean().default(false) }),
   answer: z.object({ id: z.uuid().optional(), task: z.string(), answer: z.union([z.string().max(8000), z.array(z.string().max(1000)).max(10)]) }),
-  event: z.object({ title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path: path.default(""), cids: ids.default([]), note: z.string().max(1000).default(""), done: z.boolean().default(false) }),
+  chat: z.object({ id: z.uuid(), text: z.string().trim().min(1).max(4000) }),
+  source: z.object({ id, name: z.string().trim().max(300).default(""), hint: z.string().trim().max(200).default(""), text: z.string().max(40_000).default(""), images: z.array(z.base64()).max(8).default([]) }).refine((x) => x.text.trim() || x.images.length, "Bitte ein Foto oder Text angeben."),
+  event: z.object({ id, title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path: path.default(""), cids: ids.default([]), note: z.string().max(1000).default(""), done: z.boolean().default(false) }),
   eventPatch: z.object({ title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path, cids: ids, note: z.string().max(1000), done: z.boolean() }).partial(),
-  plan: z.object({ eventId: z.string().nullable().default(null), path: path.default(""), cids: ids.default([]), end: day.optional(), minutes: z.number().int().min(5).max(240).optional(), days: days.default([true, true, true, true, true, false, true]) }),
+  plan: z.object({ id, eventId: z.string().nullable().default(null), path: path.default(""), cids: ids.default([]), end: day.optional(), minutes: z.number().int().min(5).max(240).optional(), days: days.default([true, true, true, true, true, false, true]) }),
   step: z.object({ done: z.boolean(), day }).partial(),
 };
 
 type Row = Record<string, any>;
-export type Profile = { id: string; name: string; level: string; goal: string; minutes: number; rules: Rules; created: string };
-export type Concept = Memory & { id: string; profile: string; title: string; path: string; body: string; source: string; tags: string[]; prereq: string[]; created: string };
+export type Profile = { id: string; name: string; level: string; goal: string; minutes: number; rules: Rules; age: string; created: string };
+export type Concept = Memory & { id: string; profile: string; title: string; path: string; body: string; source: string; tags: string[]; prereq: string[]; type: "concept" | "journal"; sourceId: string | null; pages: number[]; created: string };
 export type Plan = { id: string; eventId: string | null; path: string; cids: string[]; end: string; minutes: number; days: boolean[]; items: Step[]; missing: number };
 
 export type Service = ReturnType<typeof createService>;
@@ -51,7 +55,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const run = (sql: string, ...a: any[]) => db.prepare(sql).run(...a);
 
   const toProfile = (r: Row) => ({ ...r, rules: JSON.parse(r.rules) }) as Profile;
-  const toConcept = (r: Row) => ({ ...r, tags: JSON.parse(r.tags), prereq: JSON.parse(r.prereq) }) as Concept;
+  const toConcept = (r: Row) => ({ ...r, tags: JSON.parse(r.tags), prereq: JSON.parse(r.prereq), pages: JSON.parse(r.pages) }) as Concept;
   const toEvent = (r: Row) => ({ ...r, cids: JSON.parse(r.cids) as string[], done: !!r.done }) as Row & { id: string; path: string; cids: string[]; day: string; kind: string; title: string; done: boolean };
   const toPlan = (r: Row) => { const { profile: _, ...x } = r; return { ...x, cids: JSON.parse(r.cids), days: JSON.parse(r.days), items: JSON.parse(r.items) } as Plan; };
 
@@ -60,7 +64,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const concepts = (pid: string) => all("SELECT * FROM concepts WHERE profile = ? ORDER BY path, created, title", pid).map(toConcept);
   const task = (id: string) => { const r = get("SELECT * FROM tasks WHERE id = ?", id); if (!r) throw missing("Aufgabe"); return { ...r, data: JSON.parse(r.data) as Task } as { id: string; cid: string; status: string; origin: string; data: Task }; };
   const view = (c: Concept, r: Rules) => ({ ...c, status: statusOf(c, r) });
-  const inPath = (c: Concept, p: string) => p === "" || c.path === p || c.path.startsWith(p + "/");
+  const inPath = (c: Concept, p: string) => c.type !== "journal" && (p === "" || c.path === p || c.path.startsWith(p + "/"));
   /** Leere cids heißt alles aus dem Ordner oder Fach. */
   const scope = (cs: Concept[], x: { path: string; cids: string[] }) => cs.filter((c) => (x.cids.length ? x.cids.includes(c.id) : inPath(c, x.path)));
   const own = (pid: string, cids: string[]) => { const known = new Set(all("SELECT id FROM concepts WHERE profile = ?", pid).map((r) => r.id)); if (cids.some((c) => !known.has(c))) throw new AppError(400, "Ein Konzept gehört nicht zu diesem Profil."); };
@@ -100,11 +104,31 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   };
 
   const getRun = (id: string) => { const r = get("SELECT * FROM runs WHERE id = ?", id); if (!r) throw missing("Durchlauf"); return { ...r, tasks: JSON.parse(r.tasks) as string[], closed: !!r.closed } as { id: string; profile: string; mode: "quiz" | "test" | "karten"; tasks: string[]; closed: boolean }; };
-  const feedback = (a: Row) => ({ id: a.id, task: a.task, cid: a.cid, question: a.question, answer: JSON.parse(a.answer), score: a.score, gradedBy: a.graded_by, comment: a.comment, before: a.before, after: a.after });
+  /** Lösung und Begründung. Die Aufgabe kann inzwischen gelöscht sein. */
+  const reveal = (id: string) => { const r = get("SELECT data FROM tasks WHERE id = ?", id); if (!r) return {}; const t = JSON.parse(r.data) as Task; return { solution: solutionOf(t), why: t.t === "karte" ? "" : t.why }; };
+  const feedback = (a: Row) => ({ id: a.id, task: a.task, cid: a.cid, question: a.question, answer: JSON.parse(a.answer), score: a.score, gradedBy: a.graded_by, comment: a.comment, before: a.before, after: a.after, ...reveal(a.task) });
   const runView = (id: string) => {
     const r = getRun(id), done = all("SELECT * FROM answers WHERE run = ? ORDER BY created, rowid", id), open = r.mode === "test" && !r.closed;
     const ts = r.tasks.flatMap((t) => { try { const x = task(t); return [publicTask(x.id, x.cid, x.data)]; } catch { return []; } });
     return { id, mode: r.mode, closed: r.closed, tasks: ts, answered: [...new Set(done.map((a) => a.task))], ...(open ? {} : { answers: done.map(feedback), points: done.reduce((n, a) => n + a.score, 0) }) };
+  };
+
+  const noteError = (cid: string, text: string, answer: string | null) => run("INSERT OR IGNORE INTO errors (id, cid, text, day, answer) VALUES (?,?,?,?,?)", randomUUID(), cid, text.slice(0, 300), day0(), answer);
+  const errors = (cid: string) => all("SELECT id, text, day FROM errors WHERE cid = ? ORDER BY day DESC, rowid DESC LIMIT 30", cid);
+  const saveMemory = (id: string, n: Memory) => run("UPDATE concepts SET mastery = ?, ef = ?, reps = ?, interval = ?, due = ?, last_seen = ? WHERE id = ?", n.mastery, n.ef, n.reps, n.interval, n.due, n.last_seen, id);
+  const memory = ({ mastery, ef, reps, interval, due, last_seen }: Memory): Memory => ({ mastery, ef, reps, interval, due, last_seen });
+  const comma = (x: number) => x.toFixed(2).replace(".", ",");
+  const chatOf = (c: Concept): Chat => { const r = get("SELECT data FROM chats WHERE cid = ?", c.id); return r ? JSON.parse(r.data) : startChat(c.title, c.last_seen); };
+  const saveChat = (cid: string, x: Chat) => run("INSERT INTO chats (cid, data) VALUES (?,?) ON CONFLICT (cid) DO UPDATE SET data = excluded.data", cid, JSON.stringify(x));
+  const talking = new Set<string>();
+  const sourceView = (r: Row) => ({ id: r.id, status: r.status, name: r.name, text: r.text, path: r.path, proposals: JSON.parse(r.proposals), pages: JSON.parse(r.pages), message: r.message, images: Number(get("SELECT COUNT(*) AS n FROM images WHERE source = ?", r.id)!.n) });
+  const readSource = async (id: string) => {
+    try {
+      const r = get("SELECT * FROM sources WHERE id = ?", id)!, p = profile(r.profile);
+      const folders = [...new Set(concepts(p.id).filter((c) => c.type !== "journal").map((c) => c.path))];
+      const x = await o.ai!.readSource(all("SELECT data FROM images WHERE source = ? ORDER BY n", id).map((i) => Buffer.from(i.data)), r.text, p.level, folders, r.hint);
+      run("UPDATE sources SET status = 'fertig', text = ?, path = ?, proposals = ?, pages = ? WHERE id = ?", x.text, x.path, JSON.stringify(x.proposals.map((y) => ({ ...y, page: y.page - 1 }))), JSON.stringify(x.pages.map((y) => ({ ...y, page: y.page - 1 }))), id);
+    } catch (e) { run("UPDATE sources SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), id); }
   };
 
   let working = false;
@@ -125,17 +149,35 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   };
 
   const service = {
-    today: day0, hasAi: !!o.ai, resume: queue,
+    today: day0, hasAi: !!o.ai,
+    /** Nach einem Neustart: offene Aufträge fortsetzen, abgebrochenes Lesen als Fehler zeigen. */
+    resume() { run("UPDATE sources SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); return queue(); },
+    /** Alles für die Oberfläche in einem Abruf. */
+    snapshot(pid: string) {
+      const p = profile(pid), cs = concepts(pid), group = <T,>(xs: Row[], f: (r: Row) => T) => { const m = new Map<string, T[]>(); xs.forEach((r) => m.set(r.cid, [...(m.get(r.cid) ?? []), f(r)])); return m; };
+      const err = group(all("SELECT e.id, e.cid, e.text, e.day FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ? ORDER BY e.day DESC, e.rowid DESC", pid), ({ id, text, day }) => ({ id, text, day }));
+      const count = group(all("SELECT t.cid, t.t, COUNT(*) AS n FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ? AND t.status = 'aktiv' GROUP BY t.cid, t.t", pid), (r) => [r.t, r.n] as const);
+      const busy = new Set(all("SELECT cid FROM jobs WHERE status = 'wartet'").map((r) => r.cid));
+      return { today: day0(), ai: !!o.ai, profile: p, events: service.events(pid), plans: plans(pid),
+        concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), working: busy.has(c.id) })),
+        chats: Object.fromEntries(all("SELECT h.cid, h.data FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", pid).map((r) => [r.cid, JSON.parse(r.data) as Chat])),
+        streak: service.streak(pid) };
+    },
+    /** Tage in Folge mit Übung. Heute zählt mit, ein noch leerer heutiger Tag bricht die Folge nicht. */
+    streak(pid: string) {
+      const ds = new Set([...all("SELECT DISTINCT day FROM answers WHERE profile = ?", pid).map((r) => r.day), ...all("SELECT DISTINCT last_seen AS day FROM concepts WHERE profile = ? AND last_seen IS NOT NULL", pid).map((r) => r.day)]);
+      let d = ds.has(day0()) ? day0() : addDays(day0(), -1), n = 0; while (ds.has(d)) { n++; d = addDays(d, -1); } return n;
+    },
     profiles: () => all("SELECT * FROM profiles ORDER BY created").map(toProfile),
     profile,
     createProfile(x: z.output<typeof Input.profile>) {
-      const id = randomUUID();
-      unique(() => run("INSERT INTO profiles (id, name, level, goal, minutes, rules, created) VALUES (?,?,?,?,?,?,?)", id, x.name, x.level, x.goal, x.minutes, JSON.stringify(x.rules), stamp()), "Dieses Profil gibt es schon.");
+      const id = x.id ?? randomUUID();
+      unique(() => run("INSERT INTO profiles (id, name, age, level, goal, minutes, rules, created) VALUES (?,?,?,?,?,?,?,?)", id, x.name, x.age, x.level, x.goal, x.minutes, JSON.stringify(x.rules), stamp()), "Dieses Profil gibt es schon.");
       return profile(id);
     },
     updateProfile(id: string, x: z.output<typeof Input.profilePatch>) {
       const p = { ...profile(id), ...x };
-      unique(() => run("UPDATE profiles SET name = ?, level = ?, goal = ?, minutes = ?, rules = ? WHERE id = ?", p.name, p.level, p.goal, p.minutes, JSON.stringify(p.rules), id), "Dieses Profil gibt es schon.");
+      unique(() => run("UPDATE profiles SET name = ?, age = ?, level = ?, goal = ?, minutes = ?, rules = ? WHERE id = ?", p.name, p.age, p.level, p.goal, p.minutes, JSON.stringify(p.rules), id), "Dieses Profil gibt es schon.");
       return p;
     },
     deleteProfile(id: string, confirm: string) {
@@ -144,18 +186,23 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     },
     exportProfile(id: string) {
       const p = profile(id);
-      return { exported: stamp(), profile: p, concepts: concepts(id), tasks: all("SELECT t.* FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ?", id).map((t) => ({ ...t, data: JSON.parse(t.data) })), answers: all("SELECT * FROM answers WHERE profile = ? ORDER BY created", id), events: service.events(id), plans: plans(id) };
+      return { exported: stamp(), profile: p, concepts: concepts(id), tasks: all("SELECT t.* FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ?", id).map((t) => ({ ...t, data: JSON.parse(t.data) })), answers: all("SELECT * FROM answers WHERE profile = ? ORDER BY created", id), events: service.events(id), plans: plans(id), errors: all("SELECT e.* FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ?", id),
+        chats: all("SELECT h.* FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", id).map((h) => ({ cid: h.cid, ...JSON.parse(h.data) })),
+        sources: all("SELECT * FROM sources WHERE profile = ?", id).map((q) => ({ ...sourceView(q), images: all("SELECT data FROM images WHERE source = ? ORDER BY n", q.id).map((i) => Buffer.from(i.data).toString("base64")) })) };
     },
 
     concepts: (pid: string, x: { path?: string; q?: string } = {}) => { const p = profile(pid), q = (x.q ?? "").toLowerCase(); return concepts(pid).filter((c) => inPath(c, x.path ?? "") && (c.title + c.tags.join()).toLowerCase().includes(q)).map((c) => view(c, p.rules)); },
     concept(id: string) {
       const c = concept(id);
       return { ...view(c, profile(c.profile).rules), taskCount: Object.fromEntries(all("SELECT t, COUNT(*) AS n FROM tasks WHERE cid = ? AND status = 'aktiv' GROUP BY t", id).map((r) => [r.t, r.n])),
-        errors: all("SELECT question, answer, day FROM answers WHERE cid = ? AND score = 0 AND graded_by <> 'selbst' ORDER BY created DESC LIMIT 10", id).map((r) => ({ ...r, answer: JSON.parse(r.answer) })) };
+        errors: errors(id) };
     },
     createConcept(pid: string, x: z.output<typeof Input.concept>) {
-      profile(pid); own(pid, x.prereq); const id = randomUUID();
-      unique(() => run("INSERT INTO concepts (id, profile, title, path, body, source, tags, prereq, created) VALUES (?,?,?,?,?,?,?,?,?)", id, pid, x.title, x.path, x.body, x.source, JSON.stringify(x.tags), JSON.stringify(x.prereq), stamp()), `„${x.title}“ gibt es in diesem Profil schon.`);
+      profile(pid); own(pid, x.prereq); const id = x.id ?? randomUUID();
+      if (get("SELECT 1 FROM concepts WHERE id = ? AND profile = ?", id, pid)) return service.concept(id); // doppelt gesendet
+      if (x.sourceId && !get("SELECT 1 FROM sources WHERE id = ? AND profile = ?", x.sourceId, pid)) throw missing("Material");
+      unique(() => run("INSERT INTO concepts (id, profile, title, path, body, source, tags, prereq, type, sourceId, pages, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", id, pid, x.title, x.path, x.body, x.source, JSON.stringify(x.tags), JSON.stringify(x.prereq), x.type, x.sourceId, JSON.stringify(x.pages), stamp()), `„${x.title}“ gibt es in diesem Profil schon.`);
+      if (x.generate && o.ai && x.type === "concept") service.generate(id, Input.generate.parse({}));
       return service.concept(id);
     },
     updateConcept(id: string, x: z.output<typeof Input.conceptPatch>) {
@@ -165,6 +212,54 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       return service.concept(id);
     },
     deleteConcept(id: string) { concept(id); run("DELETE FROM concepts WHERE id = ?", id); },
+
+    deleteError(id: string) { if (!run("DELETE FROM errors WHERE id = ?", id).changes) throw missing("Eintrag"); },
+
+    /** Eine Nachricht an den Tutor. Dieselbe id zweimal zu schicken zählt nur einmal. */
+    async chat(cid: string, x: z.output<typeof Input.chat>) {
+      const c = concept(cid), p = profile(c.profile), chat = chatOf(c);
+      if (chat.msgs.some((m) => m.id === x.id)) return chat;
+      if (!o.ai) throw new AppError(503, "Der Tutor braucht eine KI. Bitte OpenClaw verbinden.");
+      if (chat.phase === "fertig") throw new AppError(409, "Dieses Gespräch ist beendet.");
+      if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch.");
+      talking.add(cid);
+      try {
+        let a; try { a = await o.ai.tutor(c, p.level, chat, x.text); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        return tx(db, () => {
+          const m = move(chat, a.verdict), now = concept(cid), today = day0();
+          const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
+          if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
+          if (a.verdict !== "anderes") { after.last_seen = today; saveMemory(cid, after); }
+          if (m.error) noteError(cid, a.error || `Antwort „${x.text.slice(0, 60)}“ passte noch nicht.`, null);
+          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
+          const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz"].filter(Boolean);
+          if (changes.length) msgs.push({ id: randomUUID(), who: "s", text: changes.join(" · ") });
+          if (m.q !== undefined) { // eigene Worte aus der letzten Phase in die Notiz
+            const from = chat.msgs.findLastIndex((y) => y.tag === "Erklären"), own = [...chat.msgs.slice(from + 1).filter((y) => y.who === "u").map((y) => y.text), x.text].join(" ");
+            run("UPDATE concepts SET body = ? WHERE id = ?", setSection(now.body, "Eigene Erklärung", own), cid);
+          }
+          const next: Chat = { ...chat, ...m.set, msgs }; saveChat(cid, next); return next;
+        });
+      } finally { talking.delete(cid); }
+    },
+    resetChat(cid: string) { concept(cid); if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch."); run("DELETE FROM chats WHERE cid = ?", cid); },
+
+    /** Material lesen lassen. Fotos bleiben gespeichert, bis das Material gelöscht wird. */
+    createSource(pid: string, x: z.output<typeof Input.source>) {
+      profile(pid); if (!o.ai) throw new AppError(503, "Zum Lesen braucht es eine KI. Bitte OpenClaw verbinden.");
+      const id = x.id ?? randomUUID(), old = get("SELECT * FROM sources WHERE id = ? AND profile = ?", id, pid); if (old) return sourceView(old);
+      const images = x.images.map((b) => Buffer.from(b, "base64"));
+      if (images.some((b) => b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff)) throw new AppError(400, "Fotos bitte als JPEG senden.");
+      if (images.reduce((n, b) => n + b.length, 0) > 14_000_000) throw new AppError(413, "Die Fotos sind zusammen zu groß.");
+      tx(db, () => {
+        run("INSERT INTO sources (id, profile, status, name, text, hint, created) VALUES (?,?,'wartet',?,?,?,?)", id, pid, x.name || (images.length ? "Foto" : "Eingefügter Text"), x.text, x.hint, stamp());
+        images.forEach((b, n) => run("INSERT INTO images (source, n, data) VALUES (?,?,?)", id, n, b));
+      });
+      void readSource(id); return service.source(id);
+    },
+    source(id: string) { const r = get("SELECT * FROM sources WHERE id = ?", id); if (!r) throw missing("Material"); return sourceView(r); },
+    image(id: string, n: number) { const r = get("SELECT data FROM images WHERE source = ? AND n = ?", id, n); if (!r) throw missing("Foto"); return Buffer.from(r.data); },
+    deleteSource(id: string) { service.source(id); tx(db, () => { run("UPDATE concepts SET sourceId = NULL WHERE sourceId = ?", id); run("DELETE FROM sources WHERE id = ?", id); }); },
 
     /** Vollständige Aufgaben mit Lösung, für die Verwaltung durch Erwachsene. */
     tasks: (cid: string) => { concept(cid); return all("SELECT * FROM tasks WHERE cid = ? ORDER BY created", cid).map((t) => ({ id: t.id, status: t.status, origin: t.origin, data: JSON.parse(t.data) as Task })); },
@@ -193,10 +288,10 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     /** Bewertet eine Antwort und rechnet Mastery und Termin neu. Dieselbe id zweimal zu schicken zählt nur einmal. */
     async answer(runId: string, x: z.output<typeof Input.answer>) {
       const r = getRun(runId), hide = r.mode === "test";
-      const reply = (a: Row, t?: Task) => (hide ? { id: a.id, saved: true } : { ...feedback(a), ...(t ? { solution: solutionOf(t), why: t.t === "karte" ? "" : t.why } : {}) });
+      const reply = (a: Row) => (hide ? { id: a.id, saved: true } : feedback(a));
       const again = () => { const a = x.id && get("SELECT * FROM answers WHERE id = ?", x.id); if (a && a.run !== runId) throw new AppError(409, "Diese Antwort-Id ist schon vergeben."); return a; };
       if (!r.tasks.includes(x.task)) throw new AppError(400, "Diese Aufgabe gehört nicht zum Durchlauf.");
-      const t = task(x.task), old = again(); if (old) return reply(old, t.data);
+      const t = task(x.task), old = again(); if (old) return reply(old);
       if (r.closed) throw new AppError(409, "Dieser Durchlauf ist abgeschlossen.");
       const answered = () => r.mode !== "karten" && !!get("SELECT 1 FROM answers WHERE run = ? AND task = ?", runId, x.task);
       if (answered()) throw new AppError(409, "Diese Aufgabe ist schon beantwortet.");
@@ -207,23 +302,40 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         catch (e) { console.warn("KI-Bewertung nicht möglich, Stichwörter zählen:", (e as Error).message); comment = "Nach Stichwörtern bewertet, die KI war nicht erreichbar."; }
       }
       return tx(db, () => { // während der KI-Bewertung kann dieselbe Antwort noch einmal angekommen sein
-        const twice = again(); if (twice) return reply(twice, t.data);
+        const twice = again(); if (twice) return reply(twice);
         if (answered()) throw new AppError(409, "Diese Aufgabe ist schon beantwortet.");
         const c = concept(t.cid), p = profile(r.profile), now = day0(), card = t.data.t === "karte";
         const q = x.answer === "leicht" && card ? 5 : score === 1 ? 4 : score ? 3 : 1;
         const n = applyAnswer(c, { score, weight: WEIGHT[t.data.t], q, card }, p.rules, now), id = x.id ?? randomUUID();
-        run("UPDATE concepts SET mastery = ?, ef = ?, reps = ?, interval = ?, due = ?, last_seen = ? WHERE id = ?", n.mastery, n.ef, n.reps, n.interval, n.due, n.last_seen, c.id);
-        run("INSERT INTO answers (id, profile, run, cid, task, question, answer, score, graded_by, comment, before, after, day, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, p.id, runId, c.id, t.id, questionOf(t.data), JSON.stringify(x.answer), score, by, comment, c.mastery, n.mastery, now, stamp());
-        const a = reply(get("SELECT * FROM answers WHERE id = ?", id)!, t.data);
+        saveMemory(c.id, n);
+        run("INSERT INTO answers (id, profile, run, cid, task, question, answer, score, graded_by, comment, before, after, day, created, state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, p.id, runId, c.id, t.id, questionOf(t.data), JSON.stringify(x.answer), score, by, comment, c.mastery, n.mastery, now, stamp(), JSON.stringify(memory(c)));
+        if (score === 0 && !card) noteError(c.id, `Quiz: ${questionOf(t.data)}`, id);
+        const a = reply(get("SELECT * FROM answers WHERE id = ?", id)!);
         return hide ? a : { ...a, due: n.due, status: statusOf(n, p.rules) };
+      });
+    },
+
+    /** „Meine Antwort war richtig“: rechnet ab dem Stand vor der Antwort neu. Geht nur für die letzte Antwort zum Konzept. */
+    acceptAnswer(id: string) {
+      const a = get("SELECT * FROM answers WHERE id = ?", id); if (!a) throw missing("Antwort");
+      return tx(db, () => {
+        const t = task(a.task), r = getRun(a.run), p = profile(a.profile);
+        if (t.data.t === "karte" || (r.mode === "test" && !r.closed)) throw new AppError(409, "Das geht hier nicht.");
+        if (a.score === 1) return feedback(a);
+        const c = concept(a.cid), last = get("SELECT id FROM answers WHERE cid = ? ORDER BY created DESC, rowid DESC LIMIT 1", a.cid)!;
+        if (last.id !== id || c.mastery !== a.after || a.day !== day0()) throw new AppError(409, "Zu diesem Konzept wurde inzwischen weitergeübt.");
+        const n = applyAnswer(JSON.parse(a.state), { score: 1, weight: WEIGHT[t.data.t], q: 4, card: false }, p.rules, a.day); saveMemory(c.id, n);
+        run("UPDATE answers SET score = 1, graded_by = 'selbst', after = ? WHERE id = ?", n.mastery, id); run("DELETE FROM errors WHERE answer = ?", id);
+        return { ...feedback(get("SELECT * FROM answers WHERE id = ?", id)!), due: n.due, status: statusOf(n, p.rules) };
       });
     },
 
     events: (pid: string, x: { from?: string; to?: string } = {}) => { profile(pid); return all("SELECT * FROM events WHERE profile = ? AND day >= ? AND day <= ? ORDER BY day, title", pid, x.from ?? "0000", x.to ?? "9999").map(toEvent).map(({ profile: _, ...e }) => e); },
     createEvent(pid: string, x: z.output<typeof Input.event>) {
-      profile(pid); own(pid, x.cids); const id = randomUUID();
+      profile(pid); own(pid, x.cids); const id = x.id ?? randomUUID();
+      if (get("SELECT 1 FROM events WHERE id = ?", id)) throw new AppError(409, "Diesen Termin gibt es schon.");
       run("INSERT INTO events (id, profile, title, kind, day, path, cids, note, done) VALUES (?,?,?,?,?,?,?,?,?)", id, pid, x.title, x.kind, x.day, x.path, JSON.stringify(x.cids), x.note, Number(x.done));
-      return { id, ...x };
+      return { ...x, id };
     },
     /** Ein verschobener Termin rechnet seinen Lernplan neu. */
     updateEvent(id: string, x: z.output<typeof Input.eventPatch>) {
@@ -232,7 +344,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       return tx(db, () => {
         run("UPDATE events SET title = ?, kind = ?, day = ?, path = ?, cids = ?, note = ?, done = ? WHERE id = ?", e.title, e.kind, e.day, e.path, JSON.stringify(e.cids), e.note, Number(e.done), id);
         const p = profile(row.profile), end = addDays(e.day, -1);
-        if (e.day !== old.day && end >= day0()) plans(p.id).filter((q) => q.eventId === id).forEach((q) => makePlan(p, { ...q, end }));
+        const scope = e.path !== old.path || JSON.stringify(e.cids) !== JSON.stringify(old.cids);
+        if ((e.day !== old.day || scope) && end >= day0()) plans(p.id).filter((q) => q.eventId === id).forEach((q) => makePlan(p, { ...q, end, ...(scope ? { path: e.path, cids: e.cids } : {}) }));
         const { profile: _, ...out } = e as Row; return out;
       });
     },
@@ -248,8 +361,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       if (!end) throw new AppError(400, "Bitte ein Zieldatum angeben.");
       if (end < day0()) throw new AppError(400, "Das Ziel liegt in der Vergangenheit oder heute ist schon der Termin.");
       if (end > addDays(day0(), 366)) throw new AppError(400, "Das Ziel darf höchstens ein Jahr entfernt sein.");
-      const before = x.eventId ? plans(pid).find((q) => q.eventId === x.eventId) : undefined;
-      return tx(db, () => makePlan(p, { id: before?.id ?? randomUUID(), items: before?.items, eventId: x.eventId, path: x.path || e?.path || "", cids: x.cids.length ? x.cids : e?.cids ?? [], end, minutes: x.minutes ?? p.minutes, days: x.days }));
+      const before = plans(pid).find((q) => (x.eventId ? q.eventId === x.eventId : q.id === x.id));
+      return tx(db, () => makePlan(p, { id: before?.id ?? x.id ?? randomUUID(), items: before?.items, eventId: x.eventId, path: x.path || e?.path || "", cids: x.cids.length ? x.cids : e?.cids ?? [], end, minutes: x.minutes ?? p.minutes, days: x.days }));
     },
     updateStep(planId: string, stepId: string, x: z.output<typeof Input.step>) {
       const row = get("SELECT * FROM plans WHERE id = ?", planId); if (!row) throw missing("Lernplan");
@@ -260,7 +373,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
 
     /** Was heute ansteht: fällige Konzepte, Schritte aus Lernplänen, Termine und die nächste Prüfung. */
     todayView(pid: string) {
-      const p = profile(pid), now = day0(), cs = concepts(pid), title = new Map(cs.map((c) => [c.id, c.title]));
+      const p = profile(pid), now = day0(), cs = concepts(pid).filter((c) => c.type !== "journal"), title = new Map(cs.map((c) => [c.id, c.title]));
       const ev = service.events(pid);
       return { date: now, minutes: p.minutes,
         due: cs.filter((c) => c.due !== null && c.due <= now).sort((a, b) => a.due!.localeCompare(b.due!)).map((c) => ({ ...pickShort(view(c, p.rules)), cards: Number(get("SELECT COUNT(*) AS n FROM tasks WHERE cid = ? AND t = 'karte' AND status = 'aktiv'", c.id)!.n) })),

@@ -1,0 +1,10 @@
+html,body{margin:0;height:100%;background:#1e1e1e;color:#dcdcdc;font:16px/1.5 "Inter Variable",system-ui,sans-serif;color-scheme:dark}
+.start{max-width:380px;margin:0 auto;padding:max(12vh,24px) 20px 24px;display:grid;gap:16px}
+.start h1{font-size:28px;line-height:1.2;margin:0;color:#f2f2f2}.start p{margin:0}
+.start label{display:grid;gap:5px}
+.start input,.start select{font:inherit;color:#f2f2f2;background:#262626;border:1px solid #4a4a4a;border-radius:6px;padding:10px 12px;min-height:46px;box-sizing:border-box;width:100%}
+.start button{font:inherit;font-weight:500;color:#fff;background:#7a5cf0;border:0;border-radius:6px;min-height:46px;cursor:pointer}.start button:disabled{opacity:.5;cursor:default}
+.start .fehler{color:#f27d8c}
+.start :focus-visible{outline:2px solid #a68af9;outline-offset:1px}
+.meldung{position:fixed;z-index:100;left:50%;bottom:calc(44px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(480px,calc(100vw - 32px));box-sizing:border-box;background:#f2f2f2;color:#1e1e1e;border-radius:8px;padding:10px 8px 10px 16px;box-shadow:0 8px 30px #0008}
+.meldung button{font:22px/1 system-ui;color:inherit;background:none;border:0;min-width:36px;min-height:36px;cursor:pointer}

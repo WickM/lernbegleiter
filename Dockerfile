@@ -3,6 +3,13 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
+FROM node:24-alpine AS oberflaeche
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY oberflaeche ./oberflaeche
+RUN npm run web
+
 FROM node:24-alpine
 ENV NODE_ENV=production DATEN_ORDNER=/daten PORT=8080
 WORKDIR /app
@@ -10,7 +17,7 @@ RUN mkdir /daten && chown node:node /daten
 COPY --from=pakete /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
-COPY web ./web
+COPY --from=oberflaeche /app/web ./web
 USER node
 VOLUME /daten
 EXPOSE 8080

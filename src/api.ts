@@ -29,7 +29,8 @@ export function apiRouter(service: Service, cfg: Config) {
     fails.push(Date.now()); return false;
   };
 
-  r.use(express.json({ limit: "1mb" }));
+  const json = express.json({ limit: "1mb" }), photos = express.json({ limit: "20mb" });
+  r.use((q, s, next) => (/^\/profile\/[^/]+\/quellen\/?$/.test(q.path) ? next() : json(q, s, next)));
   r.get("/status", (_q, s) => { s.json({ ok: true }); });
   r.post("/anmelden", (q, s) => {
     if (!checkPassword(z.object({ password: z.string().max(500) }).parse(q.body).password)) throw new AppError(401, "Das Passwort stimmt nicht.");
@@ -49,6 +50,11 @@ export function apiRouter(service: Service, cfg: Config) {
   r.patch("/profile/:id", (q, s) => { s.json(service.updateProfile(id(q), Input.profilePatch.parse(q.body))); });
   r.delete("/profile/:id", (q, s) => { service.deleteProfile(id(q), text(q.query.name) ?? ""); s.status(204).end(); });
   r.get("/profile/:id/export", (q, s) => { s.attachment("lernbegleiter-export.json").json(service.exportProfile(id(q))); });
+  r.get("/profile/:id/alles", (q, s) => { s.json(service.snapshot(id(q))); });
+  r.post("/profile/:id/quellen", photos, (q, s) => { s.status(202).json(service.createSource(id(q), Input.source.parse(q.body))); });
+  r.get("/quellen/:id", (q, s) => { s.json(service.source(id(q))); });
+  r.get("/quellen/:id/bilder/:n", (q, s) => { s.type("jpeg").set("Cache-Control", "private, max-age=86400").send(service.image(id(q), Number(q.params.n))); });
+  r.delete("/quellen/:id", (q, s) => { service.deleteSource(id(q)); s.status(204).end(); });
   r.get("/profile/:id/heute", (q, s) => { s.json(service.todayView(id(q))); });
   r.get("/profile/:id/lernstand", (q, s) => { s.json(service.progress(id(q), text(q.query.path))); });
 
@@ -57,6 +63,10 @@ export function apiRouter(service: Service, cfg: Config) {
   r.get("/konzepte/:id", (q, s) => { s.json(service.concept(id(q))); });
   r.patch("/konzepte/:id", (q, s) => { s.json(service.updateConcept(id(q), Input.conceptPatch.parse(q.body))); });
   r.delete("/konzepte/:id", (q, s) => { service.deleteConcept(id(q)); s.status(204).end(); });
+
+  r.post("/konzepte/:id/chat", async (q, s) => { s.json(await service.chat(id(q), Input.chat.parse(q.body))); });
+  r.delete("/konzepte/:id/chat", (q, s) => { service.resetChat(id(q)); s.status(204).end(); });
+  r.delete("/fehler/:id", (q, s) => { service.deleteError(id(q)); s.status(204).end(); });
 
   r.get("/konzepte/:id/aufgaben", (q, s) => { s.json(service.tasks(id(q))); });
   r.post("/konzepte/:id/aufgaben", (q, s) => { s.status(201).json(service.addTasks(id(q), TaskInput.parse(q.body).tasks, "hand")); });
@@ -69,6 +79,7 @@ export function apiRouter(service: Service, cfg: Config) {
   r.post("/profile/:id/durchlaeufe", (q, s) => { s.status(201).json(service.startRun(id(q), Input.run.parse(q.body))); });
   r.get("/durchlaeufe/:id", (q, s) => { s.json(service.run(id(q))); });
   r.post("/durchlaeufe/:id/antworten", async (q, s) => { s.json(await service.answer(id(q), Input.answer.parse(q.body))); });
+  r.post("/antworten/:id/richtig", (q, s) => { s.json(service.acceptAnswer(id(q))); });
   r.post("/durchlaeufe/:id/abschliessen", (q, s) => { s.json(service.closeRun(id(q))); });
 
   r.get("/profile/:id/termine", (q, s) => { s.json(service.events(id(q), { from: text(q.query.von), to: text(q.query.bis) })); });

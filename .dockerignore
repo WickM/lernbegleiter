@@ -3,5 +3,6 @@ data
 .env
 test
 *.md
+web
 mockups
 .git

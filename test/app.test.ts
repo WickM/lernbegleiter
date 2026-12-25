@@ -85,6 +85,8 @@ test("Kalender: verschobener Termin rechnet Plan neu, Löschen entfernt ihn", as
   assert.equal((await call("PATCH", `/api/termine/${e.id}`, { day: "2027-01-28" })).body.day, "2027-01-28");
   const next = (await call("GET", `/api/profile/${pid}/lernplaene`)).body[0];
   assert.equal(next.end, "2027-01-27"); assert.ok(next.items.find((s: any) => s.id === first.id).done); assert.equal(next.items.at(-1).kind, "test");
+  // Ein anderer Stoff gilt auch für den Plan.
+  await call("PATCH", `/api/termine/${e.id}`, { path: "Mathematik/Bruchrechnen", cids: [] }); assert.equal((await call("GET", `/api/profile/${pid}/lernplaene`)).body[0].path, "Mathematik/Bruchrechnen");
   assert.equal((await call("DELETE", `/api/termine/${e.id}`)).status, 204); assert.equal((await call("GET", `/api/profile/${pid}/lernplaene`)).body.length, 0);
   assert.equal((await call("POST", `/api/profile/${pid}/termine`, { title: "x", kind: "test", day: "2027-02-31" })).status, 400);
   assert.equal((await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Geschichte", end: "2027-01-20" })).status, 400);
@@ -142,4 +144,47 @@ test("Einstellungen und tägliche Sicherung", () => {
   const old = { ...process.env }; try { delete process.env.APP_PASSWORT; assert.throws(loadConfig, /APP_PASSWORT/); process.env.APP_PASSWORT = "x".repeat(24); process.env.MCP_TOKEN = "x".repeat(24); assert.throws(loadConfig, /verschieden/); } finally { process.env = old; }
   const dir = mkdtempSync(join(tmpdir(), "lb-")), db = openDb(dir); for (let i = 1; i <= 16; i++) backup(db, dir, `2027-01-${String(i).padStart(2, "0")}`);
   const files = readdirSync(join(dir, "sicherungen")).sort(); assert.equal(files.length, 14); assert.equal(files[0], "lernbegleiter-2027-01-03.db"); db.close(); openDb(dir).close();
+});
+
+test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Notiz", async () => {
+  const say: any[] = [["teilweise"], ["falsch", "Hält CO2 für die Quelle"], ["falsch"], ["anderes"], ["richtig"], ["richtig"], ["teilweise"], ["richtig"]]; let bad = false;
+  const { call, id, pid, seen } = await setup({ llm: () => { if (bad) return 500; const [verdict, error = ""] = say.shift(); return { verdict, error, reply: "Antwort " + verdict }; } });
+  const cid = id("Lichtreaktion"), send = async (text: string, mid = crypto.randomUUID()) => (await call("POST", `/api/konzepte/${cid}/chat`, { id: mid, text }));
+  let c = (await send("Pflanzen brauchen Licht")).body; assert.deepEqual([c.phase, c.stage], ["leiter", 0]);
+  c = (await send("CO2")).body; assert.deepEqual([c.stage, c.tries], [0, 1]);
+  c = (await send("Boden")).body; assert.deepEqual([c.stage, c.tries, c.maxStage], [1, 0, 1]);
+  c = (await send("Was gibt es zu essen?")).body; assert.deepEqual([c.stage, c.tries], [1, 0]);
+  const mid = crypto.randomUUID(); c = (await send("Wasser", mid)).body; assert.equal(c.phase, "transfer"); assert.equal((await send("Wasser", mid)).body.msgs.length, c.msgs.length);
+  bad = true; assert.equal((await send("x")).status, 502); bad = false;
+  c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "fertig");
+  const snap = (await call("GET", `/api/profile/${pid}/alles`)).body, n = snap.concepts.find((x: any) => x.id === cid);
+  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.4, "2027-01-05", 2]); assert.equal(snap.streak, 1);
+  assert.equal(snap.chats[cid].phase, "fertig"); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
+  assert.equal((await send("mehr")).status, 409); assert.equal((await call("DELETE", `/api/konzepte/${cid}/chat`)).status, 204);
+  assert.equal((await call("DELETE", `/api/fehler/${n.errors[0].id}`)).status, 204);
+  const none = await setup(); assert.equal((await none.call("POST", `/api/konzepte/${none.id("Chlorophyll")}/chat`, { id: crypto.randomUUID(), text: "x" })).status, 503);
+});
+
+test("Fotos: lesen, Konzept anlegen, Bild abrufen, löschen", async () => {
+  const { call, pid, url, seen } = await setup({ llm: (p) => p[0] && (p as any)[0].text?.startsWith("Lies") ? { text: "Stoff", path: "Biologie/Zelle", proposals: Array.from({ length: 10 }, (_, i) => ({ title: "K" + i, note: "n", unsure: "", page: 2 })), pages: [{ page: 1, problem: "unscharf" }] } : { aufgaben: [] } });
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString("base64");
+  assert.equal((await call("POST", `/api/profile/${pid}/quellen`, { images: [Buffer.from("<svg>").toString("base64")] })).status, 400);
+  let q = (await call("POST", `/api/profile/${pid}/quellen`, { images: [jpg, jpg] })).body;
+  for (let i = 0; i < 50 && q.status === "wartet"; i++) { await new Promise((r) => setTimeout(r, 20)); q = (await call("GET", `/api/quellen/${q.id}`)).body; }
+  assert.deepEqual([q.status, q.proposals.length, q.images, q.path, q.proposals[0].page, q.pages[0].page], ["fertig", 8, 2, "Biologie/Zelle", 1, 0]); assert.match(seen[0].body.messages[1].content[1].image_url.url, /^data:image\/jpeg;base64,/);
+  const c = await call("POST", `/api/profile/${pid}/konzepte`, { title: "K0", path: q.path, sourceId: q.id, generate: true }); assert.equal(c.status, 201);
+  const img = await fetch(`${url}/api/quellen/${q.id}/bilder/1`, { headers: { authorization: `Bearer ${PASSWORD}` } }); assert.equal(img.headers.get("content-type"), "image/jpeg"); assert.equal((await img.arrayBuffer()).byteLength, 6);
+  assert.equal((await fetch(`${url}/api/quellen/${q.id}/bilder/1`)).status, 401);
+  assert.equal((await call("DELETE", `/api/quellen/${q.id}`)).status, 204); assert.equal((await call("GET", `/api/konzepte/${c.body.id}`)).body.sourceId, null);
+});
+
+test("Einspruch: Antwort als richtig zählen, nur für die letzte", async () => {
+  const { call, pid, id } = await setup(); const cid = id("Brüche addieren");
+  const run = (await call("POST", `/api/profile/${pid}/durchlaeufe`, { mode: "quiz", cids: [cid], types: ["rechnen"] })).body;
+  const [a, b] = [(await call("POST", `/api/durchlaeufe/${run.id}/antworten`, { task: run.tasks[0].id, answer: "9" })).body, (await call("POST", `/api/durchlaeufe/${run.id}/antworten`, { task: run.tasks[1].id, answer: "9" })).body];
+  assert.equal((await call("POST", `/api/antworten/${a.id}/richtig`)).status, 409);
+  const ok = (await call("POST", `/api/antworten/${b.id}/richtig`)).body; assert.deepEqual([ok.score, ok.after], [1, 0.07]);
+  assert.equal((await call("GET", `/api/konzepte/${cid}`)).body.errors.length, 1);
+  await call("POST", `/api/profile/${pid}/konzepte`, { title: "Lerneinheit", path: "Lerntagebuch", type: "journal" });
+  assert.equal((await call("GET", `/api/profile/${pid}/lernstand`)).body.concepts, 3);
 });

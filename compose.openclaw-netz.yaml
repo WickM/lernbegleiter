@@ -1,0 +1,9 @@
+# Hängt den Lernbegleiter zusätzlich in das Docker-Netz von OpenClaw.
+# Einschalten in .env: COMPOSE_FILE und OPENCLAW_NETZ
+services:
+  lernbegleiter:
+    networks: [default, openclaw]
+networks:
+  openclaw:
+    external: true
+    name: ${OPENCLAW_NETZ:?Bitte OPENCLAW_NETZ in .env eintragen}
