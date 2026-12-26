@@ -56,6 +56,7 @@ export function apiRouter(service: Service, cfg: Config) {
   r.get("/quellen/:id/bilder/:n", (q, s) => { s.type("jpeg").set("Cache-Control", "private, max-age=86400").send(service.image(id(q), Number(q.params.n))); });
   r.delete("/quellen/:id", (q, s) => { service.deleteSource(id(q)); s.status(204).end(); });
   r.get("/profile/:id/heute", (q, s) => { s.json(service.todayView(id(q))); });
+  r.get("/rangliste", (_q, s) => { s.json(service.ranking()); });
   r.get("/profile/:id/lernstand", (q, s) => { s.json(service.progress(id(q), text(q.query.path))); });
 
   r.get("/profile/:id/konzepte", (q, s) => { s.json(service.concepts(id(q), { path: text(q.query.path), q: text(q.query.q) })); });

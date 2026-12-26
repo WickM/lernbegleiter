@@ -53,7 +53,7 @@ const concept = (o) => ({
 
 const LEVELS = { einfach: "Einfach", mittel: "Mittel", fach: "Fachlich" };
 const makeProfile = (o) => ({
-  level: "einfach", goal: "", minutes: 15, streak: 0, age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
+  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
   panes: [{ tabs: [], active: null }], focus: 0, last: null, ...o,
   concepts: Object.fromEntries((o.concepts || []).map((c) => [c.id, c])),
 });
@@ -943,13 +943,14 @@ function Heute() {
   const ordner = [...new Set(cs.map((c) => c.folder))];
   return <div className="seite"><Kopf titel="Heute"><button type="button" className="ava knopf" aria-label={`Profil von ${p.name}`} onClick={() => goTab("profil")}>{p.name.slice(0, 1)}</button></Kopf>
     <div className="rolle">
-      <p className="lage">{due.length} fällig · {neu} neu · Streak {p.streak} {p.streak === 1 ? "Tag" : "Tage"}{!p.ai && " · KI nicht verbunden"}</p>
+      <p className="lage">{due.length} fällig · {neu} neu · Streak {p.streak} {p.streak === 1 ? "Tag" : "Tage"}{p.streakInfo.joker ? "" : " (Joker verbraucht)"}{!p.ai && " · KI nicht verbunden"}</p>
       {next ? <section className="weiter"><small>{next.last_seen === null ? "Neu für dich" : "Weiter mit"}</small><h2>{next.id}</h2>
         <div className="mini"><Dot c={next} /><span>{STATUS[statusOf(next)].label}</span><Bar c={next} /><span className="tn">{num(next.mastery)}</span></div>
         <button type="button" className="btn gross" onClick={() => startSession(next.id)}>Lerneinheit starten, {p.minutes} Min.</button>
         <button type="button" className="btn still gross" onClick={() => openTutor(next.id)}>Nur mit dem Tutor üben</button></section>
         : <section className="weiter"><h2>Womit möchtest du anfangen?</h2><p>Fotografiere eine Seite aus deinem Buch. Der Tutor macht daraus Lernstoff.</p></section>}
       <button type="button" className="fotozeile" onClick={() => open("foto")}><Icon n="kamera" size={26} /><span><b>Schulstoff fotografieren</b><small>Buch, Heft oder Arbeitsblatt</small></span><Icon n="chevron" size={18} /></button>
+      {p.ranking.length > 1 && <section><h2>Streak-Rangliste</h2><div className="liste">{p.ranking.map((r, i) => <div className="zeile" key={r.id} aria-current={r.id === p.id || undefined}><span className="tn">{i + 1}.</span><span className="name">{r.name}<small>Rekord {r.best} · {r.joker ? "Joker frei" : "Joker verbraucht"}</small></span><b className="tn">{r.current} {r.current === 1 ? "Tag" : "Tage"}</b></div>)}</div></section>}
       {bald.length > 0 && <section><h2>Demnächst</h2>{bald.map((e) => <Termin e={e} datum key={e.id} />)}</section>}
       {schritte.length > 0 && <section><h2>Lernplan für heute</h2>{schritte.map((x) => <Schritt x={x} key={x.id} />)}</section>}
       <section><h2>Heute fällig</h2>{due.length ? <><div className="liste">{due.map((c) => <button type="button" className="zeile" key={c.id} onClick={() => openNote(c.id)}><Dot c={c} /><span className="name">{c.id}<small>{topicOf(c.folder)}</small></span><span className="muted">{relDay(c.due)}</span></button>)}</div>

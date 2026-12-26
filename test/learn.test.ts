@@ -50,3 +50,15 @@ test("Lernplan: Auffrischen kurz vor dem Test, wenn sonst eine lange Lücke blei
   const short = buildPlan([{ ...fresh, id: "a", prereq: [] }], { start: "2027-01-04", end: "2027-01-09", minutes: 15, days: [true, true, true, true, true, true, true], rules: DEFAULT_RULES, newId: () => String(n++) });
   assert.equal(short.items.filter((x) => x.kind === "quiz").length, 1, "kurzer Plan ohne Extra-Quiz");
 });
+
+test("Streak: Joker überbrückt einen Tag pro Woche, Rekord bleibt", async () => {
+  const { streakOf } = await import("../src/learn.ts");
+  // Mo 2026-12-21 bis So 2026-12-27
+  assert.deepEqual(streakOf([], "2026-12-23"), { current: 0, best: 0, joker: true });
+  assert.deepEqual(streakOf(["2026-12-21", "2026-12-22"], "2026-12-23"), { current: 2, best: 2, joker: true });
+  assert.deepEqual(streakOf(["2026-12-21", "2026-12-23"], "2026-12-23"), { current: 2, best: 2, joker: false });
+  assert.deepEqual(streakOf(["2026-12-21", "2026-12-23"], "2026-12-25"), { current: 0, best: 2, joker: false });
+  assert.deepEqual(streakOf(["2026-12-20", "2026-12-22", "2026-12-24", "2026-12-25"], "2026-12-25"), { current: 2, best: 2, joker: false });
+  // Joker der Vorwoche ist in der neuen Woche wieder frei
+  assert.deepEqual(streakOf(["2026-12-26", "2026-12-28"], "2026-12-29"), { current: 2, best: 2, joker: true });
+});

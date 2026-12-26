@@ -75,3 +75,19 @@ export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; mi
   items.push({ id: o.newId(), kind: "test", cid: null, min: testMin, day: testDay, done: false });
   return { items: items.sort((a, b) => a.day.localeCompare(b.day)), missing };
 }
+
+export type Streak = { current: number; best: number; joker: boolean };
+/** Tage in Folge mit Übung. Pro Woche (ab Montag) überbrückt ein Joker einen fehlenden Tag, er zählt aber nicht als Lerntag.
+ *  Heute zählt mit, ein noch leerer heutiger Tag bricht die Folge nicht. joker: ob der Joker dieser Woche noch frei ist. */
+export function streakOf(days: Iterable<string>, now: string): Streak {
+  const ds = new Set([...days].filter((d) => d <= now)), first = [...ds].sort()[0];
+  const used = new Set<string>(), week = (d: string) => addDays(d, -weekday(d));
+  let current = 0, best = 0;
+  if (first) for (let d = first; d <= now; d = addDays(d, 1)) {
+    if (ds.has(d)) best = Math.max(best, ++current);
+    else if (d === now) break;
+    else if (current > 0 && !used.has(week(d))) used.add(week(d));
+    else current = 0;
+  }
+  return { current, best, joker: !used.has(week(now)) };
+}

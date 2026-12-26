@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.0
+- Streak mit Wochen-Joker: Pro Woche (ab Montag) überbrückt ein Joker einen fehlenden Tag. Erst der zweite fehlende Tag bricht die Folge.
+- Persönlicher Rekord bleibt nach einem Abriss sichtbar.
+- Streak-Rangliste der ganzen Familie (Handy: „Heute“, Desktop: Fußzeile), `GET /rangliste` und MCP-Werkzeug `rangliste`.
 ## 0.3.0
 - Aufgaben erstellen kann über Windmill laufen (`windmill_url`, `windmill_token`): Flow `f/lernbegleiter/aufgaben_erstellen` mit Erstellen → Prüfen (lösbar, richtig, eindeutig, Niveau) → Überarbeiten → Nachprüfen. Die App prüft das Ergebnis danach selbst und vermerkt, wie viele Aufgaben verworfen wurden.
 - Ohne Windmill erstellt die App die Aufgaben wie bisher selbst.
