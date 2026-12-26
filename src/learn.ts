@@ -1,6 +1,6 @@
 /** Lernlogik ohne Datenbank: Datum, Status, Wiederholung (SM-2) und Lernplan. Hier rechnet nie die KI. */
-export type Rules = { safe: number; master: number; gain: number; loss: number };
-export const DEFAULT_RULES: Rules = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05 };
+export type Rules = { safe: number; master: number; gain: number; loss: number; newPerDay: number };
+export const DEFAULT_RULES: Rules = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 };
 export type Memory = { mastery: number; ef: number; reps: number; interval: number; due: string | null; last_seen: string | null };
 export type Step = { id: string; kind: "lernen" | "karten" | "quiz" | "test"; cid: string | null; min: number; day: string; done: boolean };
 

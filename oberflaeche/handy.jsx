@@ -29,7 +29,7 @@ const STATUS = {
   gemeistert: { label: "gemeistert", color: "var(--gemeistert)" },
 };
 // Lernregeln: Vorgaben, je Profil einstellbar (Dialog „Lernregeln einstellen“).
-const DEFAULT_RULES = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05 };
+const DEFAULT_RULES = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 };
 // Regeln des Profils, das gerade gezeigt oder verändert wird. Gesetzt in `reducer` und in der App.
 let rules = DEFAULT_RULES;
 const applyRules = (p) => { rules = p?.rules || DEFAULT_RULES; };
@@ -900,12 +900,12 @@ function TestDialog({ path, onClose }) {
 
 function RulesDialog({ onClose }) {
   const { p, dispatch } = useApp();
-  const [f, setF] = useState(p.rules || DEFAULT_RULES);
+  const [f, setF] = useState({ ...DEFAULT_RULES, ...p.rules });
   // „gemeistert“ liegt immer mindestens 0,05 über „sicher“.
   const set = (k, v) => setF((o) => { const n = { ...o, [k]: v };
     if (k === "safe") n.master = round2(Math.max(n.master, v + 0.05)); if (k === "master") n.safe = round2(Math.min(n.safe, v - 0.05)); return n; });
-  const slider = (k, label, hint, min, max, step, sign = "") => <label className="regler" key={k}><span>{label}<b className="tn">{sign}{num(f[k])}</b></span>
-    <input id={"regel-" + k} type="range" min={min} max={max} step={step} value={f[k]} aria-valuetext={sign + num(f[k])} onChange={(e) => set(k, round2(+e.target.value))} /><small>{hint}</small></label>;
+  const slider = (k, label, hint, min, max, step, sign = "") => <label className="regler" key={k}><span>{label}<b className="tn">{sign}{k === "newPerDay" ? f[k] : num(f[k])}</b></span>
+    <input id={"regel-" + k} type="range" min={min} max={max} step={step} value={f[k]} aria-valuetext={sign + (k === "newPerDay" ? f[k] : num(f[k]))} onChange={(e) => set(k, round2(+e.target.value))} /><small>{hint}</small></label>;
   const cs = Object.values(p.concepts).filter((c) => c.type !== "journal" && c.last_seen !== null);
   const count = { unsicher: 0, sicher: 0, gemeistert: 0 };
   cs.forEach((c) => { count[c.mastery >= f.master ? "gemeistert" : c.mastery >= f.safe ? "sicher" : "unsicher"]++; });
@@ -916,6 +916,7 @@ function RulesDialog({ onClose }) {
     {slider("master", "Gemeistert ab", "Ab hier gilt es als gemeistert.", 0.3, 1, 0.05)}
     {slider("gain", "Richtige Antwort", "Teilweise richtig zählt die Hälfte.", 0.02, 0.3, 0.01, "+")}
     {slider("loss", "Falsche Antwort im Quiz", "Im Tutor-Chat kostet ein Fehler nie etwas.", 0, 0.2, 0.01, f.loss ? "−" : "")}
+    {slider("newPerDay", "Neue Aufgaben pro Tag", "So viele noch nie geübte Aufgaben kommen höchstens dazu, wenn du die fälligen wiederholst.", 0, 100, 5)}
     <p className="hinweis" aria-live="polite">Mit diesen Werten: {count.unsicher} unsicher, {count.sicher} sicher, {count.gemeistert} gemeistert.</p>
     <div className="aktionen"><button type="submit" className="btn">Speichern</button><button type="button" className="btn still" disabled={same} onClick={() => setF(DEFAULT_RULES)}>Standardwerte</button></div>
   </form></Modal>;
