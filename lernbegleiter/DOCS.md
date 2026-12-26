@@ -11,6 +11,9 @@ Die Web-App läuft auf Port **8080** (`http://<HA-IP>:8080`). Daten liegen in `/
 | `llm_url` | OpenClaw-Gateway, z. B. `http://<HA-IP>:18789`. Nicht gesetzt = ohne KI |
 | `llm_token` | Gateway-Token |
 | `llm_modell` | `openclaw/<agentId>` – eigener Agent ohne Shell/Schreib/Browser-Werkzeuge |
+| `windmill_url` | optional, z. B. `http://192.168.0.6:8800`. Dann erstellt der Windmill-Flow `f/lernbegleiter/aufgaben_erstellen` die Aufgaben (erstellen → prüfen → überarbeiten → nachprüfen), statt der App selbst |
+| `windmill_token` | Windmill-Token, das diesen Flow ausführen darf |
+| `windmill_workspace` | Windmill-Workspace, Standard `admins` |
 | `aufgaben_freigeben` | KI-/MCP-Aufgaben erst nach Freigabe sichtbar |
 | `beispieldaten` | Beispielprofil beim ersten Start |
 
