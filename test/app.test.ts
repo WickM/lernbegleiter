@@ -63,11 +63,14 @@ test("Quiz: Antwort ändert Mastery und Termin, doppeltes Senden zählt einmal",
   assert.equal(a!.body.score, 1); assert.equal(b!.body.after, 0.07);
   assert.equal((await call("POST", `/api/durchlaeufe/${run.id}/antworten`, { task: t.id, answer: sol })).status, 409);
   const c = (await call("GET", `/api/konzepte/${id("Brüche addieren")}`)).body;
-  assert.deepEqual([c.mastery, c.due, c.status], [0.07, "2027-01-05", "unsicher"]);
+  assert.deepEqual([c.mastery, c.status], [0.07, "unsicher"]); assert.ok(c.due > "2027-01-04", "nach einer richtigen Antwort nicht mehr heute fällig");
   assert.equal((await call("GET", `/api/profile/${pid}/heute`)).body.due.length, 0);
-  clock.now = new Date("2027-01-05T06:00:00Z");
-  assert.equal((await call("GET", `/api/profile/${pid}/heute`)).body.due[0].title, "Brüche addieren");
+  clock.now = new Date(c.due + "T06:00:00Z"); // FSRS: Termin der Aufgabe, nicht mehr fix nach einem Tag
+  const h = (await call("GET", `/api/profile/${pid}/heute`)).body; assert.equal(h.due[0].title, "Brüche addieren"); assert.equal(h.due[0].dueTasks, 1);
   assert.equal((await call("POST", `/api/profile/${pid}/durchlaeufe`, { mode: "karten", due: true })).body.tasks[0].back, "Einen gemeinsamen Nenner.");
+  // Tageslimit für neue Aufgaben: bei 0 kommen nur schon geübte
+  assert.equal((await call("PATCH", `/api/profile/${pid}`, { rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 0 } })).status, 200);
+  assert.equal((await call("POST", `/api/profile/${pid}/durchlaeufe`, { mode: "karten", due: true })).status, 404);
 });
 
 test("Test: Ergebnis erst nach dem Abschluss", async () => {
@@ -256,8 +259,8 @@ test("Lange nicht gefragte Aufgaben kommen zuerst", async () => {
 
 test("Datenbank: Stand 0.2.0 wird übernommen, eine neuere Version abgelehnt", () => {
   const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
-  createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05 } });
-  db.exec("DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
+  createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
   db = openDb(dir); assert.equal((db.prepare("SELECT name FROM profiles").get() as any).name, "Alt"); assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers_task'").get());
   db.exec("PRAGMA user_version = 999"); db.close(); assert.throws(() => openDb(dir), /neueren Version/);
 });
@@ -320,4 +323,20 @@ test("Windmill: Flow erstellt Aufgaben, die App prüft das Format selbst", async
   const b = await setup({ flows: bad }); const bj = (await b.call("POST", `/api/konzepte/${b.id("Lichtreaktion")}/aufgaben/erzeugen`, { n: 2 })).body;
   let k = bj; for (let i = 0; i < 50 && k.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 20)); k = (await b.call("GET", `/api/auftraege/${bj.id}`)).body; }
   assert.equal(k.status, "fehler"); assert.match(k.message, /Windmill/);
+});
+
+test("FSRS: alte Antworten werden beim Update einmal nachgespielt", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
+  const clock = { now: new Date("2027-01-04T10:00:00Z") }, opts = { tz: "Europe/Vienna", approve: false, ai: null, now: () => clock.now };
+  let s = createService(db, opts);
+  const p = s.createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], type: "concept", sourceId: null, pages: [], generate: false } as any);
+  s.addTasks(c.id, [{ t: "karte", front: "Risikoklassen?", back: "vier" }], "hand");
+  const r = s.startRun(p.id, { mode: "karten", path: "", cids: [c.id], n: 8, due: false } as any);
+  await s.answer(r.id, { task: r.tasks[0]!.id, answer: "gut" } as any);
+  db.exec("DELETE FROM reviews; DELETE FROM meta; UPDATE concepts SET due = '2027-01-05'"); db.close();
+  db = openDb(dir); s = createService(db, opts);
+  const rv = db.prepare("SELECT * FROM reviews").all() as any[];
+  assert.equal(rv.length, 1); assert.ok(rv[0].due > "2027-01-05"); assert.equal(s.concept(c.id).due, rv[0].due);
+  createService(db, opts); assert.equal((db.prepare("SELECT COUNT(*) AS n FROM reviews").get() as any).n, 1); db.close();
 });

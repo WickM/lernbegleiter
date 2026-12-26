@@ -1,4 +1,9 @@
 # Changelog
+## 0.5.0
+- Wiederholung pro Aufgabe und Karte mit FSRS (`ts-fsrs`, Zielbehaltensquote 90 %, höchstens 365 Tage, leichte Streuung der Termine). Bisher galt ein Termin pro Konzept nach SM-2.
+- Ein Konzept ist fällig, sobald seine früheste Aufgabe fällig ist. Die Mastery bleibt pro Konzept.
+- „Heute fällig“ als Quiz oder Karten nimmt nur die fälligen Aufgaben, dazu neue bis zum Tageslimit (Lernregeln: „Neue Aufgaben pro Tag“, Vorgabe 20).
+- Beim ersten Start werden alle bisherigen Antworten einmal in FSRS nachgespielt. Danach können sich Termine verschieben.
 ## 0.4.0
 - Streak mit Wochen-Joker: Pro Woche (ab Montag) überbrückt ein Joker einen fehlenden Tag. Erst der zweite fehlende Tag bricht die Folge.
 - Persönlicher Rekord bleibt nach einem Abriss sichtbar.
