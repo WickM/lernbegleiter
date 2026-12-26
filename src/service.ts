@@ -9,6 +9,7 @@ import { tx } from "./db.ts";
 import { addDays, applyAnswer, streakOf, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
 // Fehlermeldungen der Prüfung auf Deutsch, wie der Rest der App.
 z.config(z.locales.de());
+import { gradeOf, parseCard, review } from "./srs.ts";
 import { gradeTask, publicTask, questionOf, RATINGS, solutionOf, TaskSchema, TYPES, WEIGHT, type Task, type TaskType } from "./tasks.ts";
 
 /** Alle Abläufe der App. REST und MCP rufen dieselben Funktionen auf. */
@@ -26,7 +27,7 @@ const level = z.enum(["einfach", "mittel", "fach"]);
 const id = z.uuid().optional();
 const days = z.array(z.boolean()).length(7).refine((d) => d.some(Boolean), "Mindestens ein Lerntag.");
 const types = z.array(z.enum(TYPES as [TaskType, ...TaskType[]])).min(1);
-const RulesSchema = z.object({ safe: z.number().min(0.05).max(0.95), master: z.number().max(1), gain: z.number().min(0.01).max(0.5), loss: z.number().min(0).max(0.5) }).refine((r) => r.master > r.safe, "„gemeistert“ muss über „sicher“ liegen.");
+const RulesSchema = z.object({ safe: z.number().min(0.05).max(0.95), master: z.number().max(1), gain: z.number().min(0.01).max(0.5), loss: z.number().min(0).max(0.5), newPerDay: z.number().int().min(0).max(200).default(DEFAULT_RULES.newPerDay) }).refine((r) => r.master > r.safe, "„gemeistert“ muss über „sicher“ liegen.");
 
 export const Input = {
   profile: z.object({ id, name, age: z.string().max(40).default(""), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
@@ -58,7 +59,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const get = (sql: string, ...a: any[]) => db.prepare(sql).get(...a) as Row | undefined;
   const run = (sql: string, ...a: any[]) => db.prepare(sql).run(...a);
 
-  const toProfile = (r: Row) => ({ ...r, rules: JSON.parse(r.rules) }) as Profile;
+  const toProfile = (r: Row) => ({ ...r, rules: { ...DEFAULT_RULES, ...JSON.parse(r.rules) } }) as Profile;
   const toConcept = (r: Row) => ({ ...r, tags: JSON.parse(r.tags), prereq: JSON.parse(r.prereq), pages: JSON.parse(r.pages) }) as Concept;
   const toEvent = (r: Row) => ({ ...r, cids: JSON.parse(r.cids) as string[], done: !!r.done }) as Row & { id: string; path: string; cids: string[]; day: string; kind: string; title: string; done: boolean };
   const toPlan = (r: Row) => { const { profile: _, ...x } = r; return { ...x, cids: JSON.parse(r.cids), days: JSON.parse(r.days), items: JSON.parse(r.items) } as Plan; };
@@ -96,10 +97,10 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const machineStatus = o.approve ? "entwurf" : "aktiv";
 
   /** Schwächste Konzepte zuerst, reihum je eine Aufgabe und dabei die Typen gemischt. Lange nicht gefragte Aufgaben zuerst. */
-  const pick = (cs: Concept[], ts: TaskType[], n: number) => {
+  const pick = (cs: Concept[], ts: TaskType[], n: number, only?: Set<string>) => {
     const queues = [...cs].sort((a, b) => a.mastery - b.mastery).map((c) => {
       const xs = all(`SELECT t.id, t.t FROM tasks t WHERE t.cid = ? AND t.status = 'aktiv'
-        ORDER BY COALESCE((SELECT MAX(created) FROM answers WHERE task = t.id), ''), t.created`, c.id).filter((x) => ts.includes(x.t));
+        ORDER BY COALESCE((SELECT MAX(created) FROM answers WHERE task = t.id), ''), t.created`, c.id).filter((x) => ts.includes(x.t) && (!only || only.has(x.id)));
       const by = ts.map((t) => xs.filter((x) => x.t === t)); const out: string[] = [];
       while (by.some((q) => q.length)) by.forEach((q) => { const x = q.shift(); if (x) out.push(x.id); });
       return out;
@@ -123,6 +124,25 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const errors = (cid: string) => all("SELECT id, text, day FROM errors WHERE cid = ? ORDER BY day DESC, rowid DESC LIMIT 30", cid);
   const saveMemory = (id: string, n: Memory) => run("UPDATE concepts SET mastery = ?, ef = ?, reps = ?, interval = ?, due = ?, last_seen = ? WHERE id = ?", n.mastery, n.ef, n.reps, n.interval, n.due, n.last_seen, id);
   const memory = ({ mastery, ef, reps, interval, due, last_seen }: Memory): Memory => ({ mastery, ef, reps, interval, due, last_seen });
+  /** FSRS pro Aufgabe: speichert den neuen Stand und gibt den vorherigen zurück (für „Meine Antwort war richtig“). */
+  const reviewTask = (taskId: string, cid: string, score: number, rating: unknown, at: Date) => {
+    const r = get("SELECT * FROM reviews WHERE task = ?", taskId), prev = r ? r.card as string : null;
+    const next = review(prev ? parseCard(prev) : null, gradeOf(score, rating), at), due = today(o.tz, next.due);
+    run("INSERT INTO reviews (task, cid, card, due, first) VALUES (?,?,?,?,?) ON CONFLICT (task) DO UPDATE SET card = excluded.card, due = excluded.due", taskId, cid, JSON.stringify(next), due, today(o.tz, at));
+    return prev;
+  };
+  /** Ein Konzept mit geübten Aufgaben ist fällig, sobald seine früheste Aufgabe fällig ist. */
+  const syncDue = (cid: string) => {
+    const m = get("SELECT MIN(r.due) AS d FROM reviews r JOIN tasks t ON t.id = r.task WHERE r.cid = ? AND t.status = 'aktiv'", cid);
+    if (m?.d) run("UPDATE concepts SET due = ? WHERE id = ?", m.d, cid);
+  };
+  const dueOf = (cid: string, fallback: string | null) => (get("SELECT MIN(r.due) AS d FROM reviews r JOIN tasks t ON t.id = r.task WHERE r.cid = ? AND t.status = 'aktiv'", cid)?.d as string | null) ?? fallback;
+  /** Einmalig: bisherige Antworten in FSRS nachspielen, damit nichts als neu gilt, was schon geübt wurde. */
+  if (!get("SELECT 1 FROM meta WHERE k = 'fsrs'")) tx(db, () => {
+    for (const a of all("SELECT a.task, a.cid, a.score, a.answer, a.created, t.t FROM answers a JOIN tasks t ON t.id = a.task ORDER BY a.created, a.rowid")) reviewTask(a.task, a.cid, a.score, a.t === "karte" ? JSON.parse(a.answer) : undefined, new Date(a.created));
+    for (const c of all("SELECT DISTINCT cid FROM reviews")) syncDue(c.cid);
+    run("INSERT INTO meta (k, v) VALUES ('fsrs', ?)", new Date().toISOString());
+  });
   const comma = (x: number) => x.toFixed(2).replace(".", ",");
   const chatOf = (c: Concept): Chat => { const r = get("SELECT data FROM chats WHERE cid = ?", c.id); return r ? JSON.parse(r.data) : startChat(c.title, c.last_seen); };
   const saveChat = (cid: string, x: Chat) => run("INSERT INTO chats (cid, data) VALUES (?,?) ON CONFLICT (cid) DO UPDATE SET data = excluded.data", cid, JSON.stringify(x));
@@ -341,9 +361,16 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
 
     startRun(pid: string, x: z.output<typeof Input.run>) {
       profile(pid); own(pid, x.cids);
-      let cs = scope(concepts(pid), x); if (x.due) cs = cs.filter((c) => c.due !== null && c.due <= day0());
+      let cs = scope(concepts(pid), x), only: Set<string> | undefined;
       const ts: TaskType[] = x.mode === "karten" ? ["karte"] : (x.types ?? TYPES).filter((t) => t !== "karte");
-      const picked = pick(cs, ts, x.n);
+      if (x.due) { // wie bei Anki: fällige Aufgaben, dazu neue bis zum Tageslimit, nur aus schon begonnenen Konzepten
+        const now = day0(), seen = cs.filter((c) => c.last_seen !== null || (c.due !== null && c.due <= now));
+        const dueT = seen.flatMap((c) => all("SELECT r.task FROM reviews r JOIN tasks t ON t.id = r.task WHERE r.cid = ? AND r.due <= ? AND t.status = 'aktiv'", c.id, now).map((r) => r.task as string));
+        const left = Math.max(0, profile(pid).rules.newPerDay - Number(get("SELECT COUNT(*) AS n FROM reviews r JOIN concepts c ON c.id = r.cid WHERE c.profile = ? AND r.first = ?", pid, now)!.n));
+        const fresh = seen.flatMap((c) => all("SELECT t.id, t.t FROM tasks t WHERE t.cid = ? AND t.status = 'aktiv' AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.task = t.id) ORDER BY t.created", c.id).filter((t) => ts.includes(t.t)).map((t) => t.id as string)).slice(0, left);
+        only = new Set([...dueT, ...fresh]); cs = seen;
+      }
+      const picked = pick(cs, ts, x.n, only);
       if (!picked.length) throw new AppError(404, x.mode === "karten" ? "Dazu gibt es noch keine Karteikarten." : "Dazu gibt es noch keine Aufgaben.");
       const id = randomUUID(); run("INSERT INTO runs (id, profile, mode, tasks, created) VALUES (?,?,?,?,?)", id, pid, x.mode, JSON.stringify(picked), stamp());
       return runView(id);
@@ -372,8 +399,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         const c = concept(t.cid), p = profile(r.profile), now = day0(), card = t.data.t === "karte";
         const q = x.answer === "leicht" && card ? 5 : score === 1 ? 4 : score ? 3 : 1;
         const n = applyAnswer(c, { score, weight: WEIGHT[t.data.t], q, card }, p.rules, now), id = x.id ?? randomUUID();
-        saveMemory(c.id, n);
-        run("INSERT INTO answers (id, profile, run, cid, task, question, answer, score, graded_by, comment, before, after, day, created, state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, p.id, runId, c.id, t.id, questionOf(t.data), JSON.stringify(x.answer), score, by, comment, c.mastery, n.mastery, now, stamp(), JSON.stringify(memory(c)));
+        saveMemory(c.id, n); const prev = reviewTask(t.id, c.id, score, card ? x.answer : undefined, clock()); syncDue(c.id); n.due = dueOf(c.id, n.due);
+        run("INSERT INTO answers (id, profile, run, cid, task, question, answer, score, graded_by, comment, before, after, day, created, state, card) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, p.id, runId, c.id, t.id, questionOf(t.data), JSON.stringify(x.answer), score, by, comment, c.mastery, n.mastery, now, stamp(), JSON.stringify(memory(c)), prev);
         if (score === 0 && !card) noteError(c.id, `Quiz: ${questionOf(t.data)}`, id);
         const a = reply(get("SELECT * FROM answers WHERE id = ?", id)!);
         return hide ? a : { ...a, due: n.due, status: statusOf(n, p.rules) };
@@ -390,6 +417,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         const c = concept(a.cid), last = get("SELECT id FROM answers WHERE cid = ? ORDER BY created DESC, rowid DESC LIMIT 1", a.cid)!;
         if (last.id !== id || c.mastery !== a.after || a.day !== day0()) throw new AppError(409, "Zu diesem Konzept wurde inzwischen weitergeübt.");
         const n = applyAnswer(JSON.parse(a.state), { score: 1, weight: WEIGHT[t.data.t], q: 4, card: false }, p.rules, a.day); saveMemory(c.id, n);
+        if (a.card) run("UPDATE reviews SET card = ? WHERE task = ?", a.card, a.task); else run("DELETE FROM reviews WHERE task = ?", a.task);
+        reviewTask(a.task, a.cid, 1, undefined, new Date(a.created)); syncDue(c.id); n.due = dueOf(c.id, n.due);
         run("UPDATE answers SET score = 1, graded_by = 'selbst', after = ? WHERE id = ?", n.mastery, id); run("DELETE FROM errors WHERE answer = ?", id);
         return { ...feedback(get("SELECT * FROM answers WHERE id = ?", id)!), due: n.due, status: statusOf(n, p.rules) };
       });
@@ -447,7 +476,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const p = profile(pid), now = day0(), cs = concepts(pid).filter((c) => c.type !== "journal"), title = new Map(cs.map((c) => [c.id, c.title]));
       const ev = service.events(pid), exam = ev.find((e) => !e.done && e.day >= now && (e.kind === "schularbeit" || e.kind === "test")) ?? null;
       return { date: now, minutes: p.minutes,
-        due: cs.filter((c) => c.due !== null && c.due <= now).sort((a, b) => a.due!.localeCompare(b.due!)).map((c) => ({ ...pickShort(view(c, p.rules)), cards: Number(get("SELECT COUNT(*) AS n FROM tasks WHERE cid = ? AND t = 'karte' AND status = 'aktiv'", c.id)!.n) })),
+        due: cs.filter((c) => c.due !== null && c.due <= now).sort((a, b) => a.due!.localeCompare(b.due!)).map((c) => ({ ...pickShort(view(c, p.rules)), cards: Number(get("SELECT COUNT(*) AS n FROM tasks WHERE cid = ? AND t = 'karte' AND status = 'aktiv'", c.id)!.n), dueTasks: Number(get("SELECT COUNT(*) AS n FROM reviews r JOIN tasks t ON t.id = r.task WHERE r.cid = ? AND r.due <= ? AND t.status = 'aktiv'", c.id, now)!.n) })),
         next: bySubject(learningPath(cs).filter((c) => c.last_seen === null), exam?.path ?? "").slice(0, 3).map((c) => pickShort(view(c, p.rules))),
         steps: plans(pid).flatMap((q) => q.items.filter((s) => !s.done && s.day <= now).map((s) => ({ ...s, planId: q.id, title: s.cid ? title.get(s.cid) ?? "" : q.path }))),
         events: ev.filter((e) => e.day === now), exam };

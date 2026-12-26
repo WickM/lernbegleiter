@@ -62,3 +62,13 @@ test("Streak: Joker überbrückt einen Tag pro Woche, Rekord bleibt", async () =
   // Joker der Vorwoche ist in der neuen Woche wieder frei
   assert.deepEqual(streakOf(["2026-12-26", "2026-12-28"], "2026-12-29"), { current: 2, best: 2, joker: true });
 });
+
+test("FSRS: gut verlängert, nochmal holt zurück, leicht weiter als gut", async () => {
+  const { review, gradeOf } = await import("../src/srs.ts");
+  const t0 = new Date("2027-01-04T10:00:00Z"), days = (d: Date) => Math.round((d.getTime() - t0.getTime()) / 864e5);
+  const good = review(null, gradeOf(1), t0), easy = review(null, gradeOf(0, "leicht"), t0), again = review(null, gradeOf(0), t0);
+  assert.ok(days(good.due) >= 1 && days(easy.due) > days(good.due)); assert.ok(days(again.due) <= 1);
+  const later = review(good, gradeOf(1), good.due); assert.ok(later.scheduled_days > good.scheduled_days);
+  const lapse = review(later, gradeOf(0, "nochmal"), later.due); assert.ok(lapse.scheduled_days < later.scheduled_days && lapse.scheduled_days <= 3 && lapse.lapses === 1);
+  assert.equal(gradeOf(0.5), 2); assert.equal(gradeOf(1, "schwer"), 2);
+});

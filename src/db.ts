@@ -34,6 +34,12 @@ CREATE TABLE assistant (profile TEXT PRIMARY KEY REFERENCES profiles(id) ON DELE
 `, `
 CREATE INDEX answers_task ON answers (task, created);
 CREATE INDEX answers_day ON answers (profile, day);
+`, `
+CREATE TABLE reviews (task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, cid TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE, card TEXT NOT NULL, due TEXT NOT NULL, first TEXT NOT NULL);
+CREATE INDEX reviews_due ON reviews (cid, due);
+CREATE INDEX reviews_first ON reviews (first);
+ALTER TABLE answers ADD COLUMN card TEXT;
+CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `];
 
 export function openDb(dir: string) {
