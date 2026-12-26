@@ -16,7 +16,7 @@ export function readJson(text: string): unknown {
   return JSON.parse(text.slice(a, b + 1));
 }
 
-const FORMATS: Record<TaskType, string> = {
+export const FORMATS: Record<TaskType, string> = {
   karte: `{"t":"karte","front":"Frage","back":"kurze Antwort"}`,
   mc: `{"t":"mc","q":"Frage","right":"richtige Antwort","wrong":["typischer Irrtum","…","…"],"why":"Begründung"}`,
   luecke: `{"t":"luecke","q":"Satz mit ____ als Lücke","gaps":[["Lösung","erlaubte Variante"]],"why":"Begründung"}`,

@@ -1,4 +1,7 @@
 # Changelog
+## 0.3.0
+- Aufgaben erstellen kann über Windmill laufen (`windmill_url`, `windmill_token`): Flow `f/lernbegleiter/aufgaben_erstellen` mit Erstellen → Prüfen (lösbar, richtig, eindeutig, Niveau) → Überarbeiten → Nachprüfen. Die App prüft das Ergebnis danach selbst und vermerkt, wie viele Aufgaben verworfen wurden.
+- Ohne Windmill erstellt die App die Aufgaben wie bisher selbst.
 ## 0.2.2
 - Tagesbudget gilt über alle Lernpläne eines Profils.
 - Zusätzliches Auffrischen kurz vor dem Test bei langer Lücke.

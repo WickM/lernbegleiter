@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { Ai } from "./ai.ts";
+import { FORMATS, type Ai } from "./ai.ts";
+import type { Workflows } from "./workflows.ts";
 import { move, setSection, startChat, type Chat, type Message } from "./tutor.ts";
 import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
 import { tx } from "./db.ts";
@@ -49,7 +50,7 @@ export type Concept = Memory & { id: string; profile: string; title: string; pat
 export type Plan = { id: string; eventId: string | null; path: string; cids: string[]; end: string; minutes: number; days: boolean[]; items: Step[]; missing: number };
 
 export type Service = ReturnType<typeof createService>;
-export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; now?: () => Date }) {
+export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; now?: () => Date }) {
   const clock = () => (o.now?.() ?? new Date());
   const day0 = () => today(o.tz, clock());
   const stamp = () => clock().toISOString();
@@ -138,25 +139,35 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     } catch (e) { console.warn("Material nicht gelesen:", (e as Error).message); run("UPDATE sources SET status = 'fehler', message = 'Das Lesen hat nicht geklappt. Bitte versuch es gleich noch einmal.' WHERE id = ?", id); }
   };
 
+  const canGenerate = !!(o.ai || o.flows);
+  const FlowResult = z.object({ aufgaben: z.array(z.unknown()).max(60), verworfen: z.array(z.unknown()).max(60).default([]), protokoll: z.record(z.string(), z.unknown()).default({}) });
+  /** Erstellen, Prüfen, Überarbeiten und Nachprüfen laufen in Windmill. Hier zählt nur, was das Format der App erfüllt. */
+  const viaWindmill = async (c: { title: string; body: string; source: string }, level: string, ts: TaskType[], n: number, have: string[], wish: string) => {
+    const r = FlowResult.parse(await o.flows!.run("f/lernbegleiter/aufgaben_erstellen", { konzept: { title: c.title, body: c.body, source: c.source }, niveau: level, formate: ts.map((t) => FORMATS[t]), n, vorhanden: have.slice(0, 60), wunsch: wish }));
+    const xs = r.aufgaben.map((x) => TaskSchema.safeParse(x)).filter((x) => x.success).map((x) => x.data).filter((x) => ts.includes(x.t)).slice(0, n);
+    const v = typeof r.protokoll.prompt_version === "string" ? ` (${r.protokoll.prompt_version})` : "";
+    return { xs, origin: "windmill", note: r.verworfen.length ? `Die Prüfung in Windmill hat ${r.verworfen.length} Aufgaben verworfen${v}.` : "" };
+  };
+
   let working = false;
   const queue = async () => { // eine Erzeugung nach der anderen
-    if (working || !o.ai) return; working = true;
+    if (working || !canGenerate) return; working = true;
     try {
       for (let j; (j = get("SELECT * FROM jobs WHERE status = 'wartet' ORDER BY created LIMIT 1"));) {
         const { cid, n, types: ts, wish } = { cid: j.cid as string, ...(JSON.parse(j.message) as { n: number; types: TaskType[]; wish?: string }) };
         try {
           const c = concept(cid), p = profile(c.profile);
           const have = all("SELECT data FROM tasks WHERE cid = ?", cid).map((r) => questionOf(JSON.parse(r.data)));
-          const xs = await o.ai.createTasks(c, p.level, ts, n, have, wish);
-          const added = tx(db, () => addTasks(cid, xs, "ki", machineStatus));
-          run("UPDATE jobs SET status = 'fertig', added = ?, message = ? WHERE id = ?", added, added < n ? `${n - added} Vorschläge haben die Prüfung nicht bestanden oder waren doppelt.` : "", j.id);
+          const { xs, origin, note } = o.flows ? await viaWindmill(c, p.level, ts, n, have, wish ?? "") : { xs: await o.ai!.createTasks(c, p.level, ts, n, have, wish), origin: "ki", note: "" };
+          const added = tx(db, () => addTasks(cid, xs, origin, machineStatus));
+          run("UPDATE jobs SET status = 'fertig', added = ?, message = ? WHERE id = ?", added, [added < n ? `${n - added} Vorschläge haben die Prüfung nicht bestanden oder waren doppelt.` : "", note].filter(Boolean).join(" "), j.id);
         } catch (e) { run("UPDATE jobs SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), j.id); }
       }
     } finally { working = false; }
   };
 
   const service = {
-    today: day0, hasAi: !!o.ai,
+    today: day0, hasAi: !!o.ai, canGenerate,
     /** Nach einem Neustart: offene Aufträge fortsetzen, abgebrochenes Lesen als Fehler zeigen. */
     resume() { run("UPDATE sources SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); return queue(); },
     /** Alles für die Oberfläche in einem Abruf. */
@@ -210,7 +221,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       if (get("SELECT 1 FROM concepts WHERE id = ? AND profile = ?", id, pid)) return service.concept(id); // doppelt gesendet
       if (x.sourceId && !get("SELECT 1 FROM sources WHERE id = ? AND profile = ?", x.sourceId, pid)) throw missing("Material");
       unique(() => run("INSERT INTO concepts (id, profile, title, path, body, source, tags, prereq, type, sourceId, pages, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", id, pid, x.title, x.path, x.body, x.source, JSON.stringify(x.tags), JSON.stringify(x.prereq), x.type, x.sourceId, JSON.stringify(x.pages), stamp()), `„${x.title}“ gibt es in diesem Profil schon.`);
-      if (x.generate && o.ai && x.type === "concept") service.generate(id, Input.generate.parse({}));
+      if (x.generate && canGenerate && x.type === "concept") service.generate(id, Input.generate.parse({}));
       return service.concept(id);
     },
     updateConcept(id: string, x: z.output<typeof Input.conceptPatch>) {
@@ -316,7 +327,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     setTaskStatus(id: string, status: "aktiv" | "gemeldet") { task(id); run("UPDATE tasks SET status = ? WHERE id = ?", status, id); return { id, status }; },
     deleteTask(id: string) { task(id); run("DELETE FROM tasks WHERE id = ?", id); },
     generate(cid: string, x: z.output<typeof Input.generate>) {
-      concept(cid); if (!o.ai) throw new AppError(503, "Es ist keine KI verbunden. Bitte LLM_URL setzen.");
+      concept(cid); if (!canGenerate) throw new AppError(503, "Es ist keine KI verbunden. Bitte LLM_URL oder WINDMILL_URL setzen.");
       const open = get("SELECT * FROM jobs WHERE cid = ? AND status = 'wartet'", cid); if (open) return service.job(open.id);
       const id = randomUUID(); run("INSERT INTO jobs (id, cid, status, message, created) VALUES (?,?,'wartet',?,?)", id, cid, JSON.stringify(x), stamp());
       void queue(); return service.job(id);
