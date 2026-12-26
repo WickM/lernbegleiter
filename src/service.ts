@@ -273,7 +273,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
-          if (a.verdict !== "anderes") { after.last_seen = today; saveMemory(cid, after); }
+          if (a.verdict !== "anderes") { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
           if (m.error) noteError(cid, a.error || `Antwort „${x.text.slice(0, 60)}“ passte noch nicht.`, null);
           const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
           const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz"].filter(Boolean);
