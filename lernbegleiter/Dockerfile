@@ -24,4 +24,5 @@ RUN chmod +x /run.sh
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD ["node", "-e", "fetch('http://127.0.0.1:8080/api/status').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 ENTRYPOINT ["/sbin/tini", "--", "/run.sh"]
-LABEL io.hass.type="addon" io.hass.arch="amd64" org.opencontainers.image.source="https://github.com/WickM/lernbegleiter"
+ARG VERSION=dev
+LABEL io.hass.version="$VERSION" io.hass.type="addon" io.hass.arch="amd64" org.opencontainers.image.source="https://github.com/WickM/lernbegleiter"

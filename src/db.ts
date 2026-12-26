@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /** Jeder Eintrag hebt die Version um eins. Bestehende Einträge nie ändern, nur neue anhängen. */
@@ -31,6 +31,9 @@ CREATE TABLE sources (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES prof
 CREATE TABLE images (source TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (source, n));
 `, `
 CREATE TABLE assistant (profile TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, data TEXT NOT NULL);
+`, `
+CREATE INDEX answers_task ON answers (task, created);
+CREATE INDEX answers_day ON answers (profile, day);
 `];
 
 export function openDb(dir: string) {
@@ -52,6 +55,9 @@ export function tx<T>(db: DatabaseSync, f: () => T): T {
 export function backup(db: DatabaseSync, dir: string, day: string) {
   const to = join(dir, "sicherungen"); mkdirSync(to, { recursive: true });
   const mine = () => readdirSync(to).filter((f) => /^lernbegleiter-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
-  if (!mine().includes(`lernbegleiter-${day}.db`)) db.prepare("VACUUM INTO ?").run(join(to, `lernbegleiter-${day}.db`));
+  if (!mine().includes(`lernbegleiter-${day}.db`)) { // erst fertig schreiben, dann benennen: Eine abgebrochene Kopie zählt nie als Sicherung
+    const part = join(to, "unfertig.db"); rmSync(part, { force: true });
+    db.prepare("VACUUM INTO ?").run(part); renameSync(part, join(to, `lernbegleiter-${day}.db`));
+  }
   mine().slice(0, -14).forEach((f) => rmSync(join(to, f)));
 }
