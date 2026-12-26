@@ -49,7 +49,7 @@ function toProfile(x, old) {
     return [c.title, n];
   }));
   const ui = old || emptyUi();
-  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, ai: x.ai, assistant: x.assistant, asking: old?.asking ?? null, concepts,
+  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, streakInfo: x.streakInfo ?? { current: x.streak, best: x.streak, joker: true }, ranking: x.ranking ?? [], ai: x.ai, assistant: x.assistant, asking: old?.asking ?? null, concepts,
     events: x.events.map((e) => ({ ...e, day: offset(e.day, x.today), cids: names(e.cids) })),
     plans: Object.fromEntries(x.plans.map((p) => [p.id, { ...p, end: offset(p.end, x.today), cids: names(p.cids), items: p.items.map((s) => ({ ...s, day: offset(s.day, x.today), cid: s.cid && title[s.cid] })).filter((s) => s.cid !== undefined) }])),
     chats: Object.fromEntries(Object.entries(x.chats).filter(([id]) => title[id]).map(([id, c]) => [title[id], { ...c, typing: false }])) };

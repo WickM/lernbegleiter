@@ -6,7 +6,7 @@ import type { Workflows } from "./workflows.ts";
 import { move, setSection, startChat, type Chat, type Message } from "./tutor.ts";
 import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
 import { tx } from "./db.ts";
-import { addDays, applyAnswer, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
+import { addDays, applyAnswer, streakOf, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
 // Fehlermeldungen der Prüfung auf Deutsch, wie der Rest der App.
 z.config(z.locales.de());
 import { gradeTask, publicTask, questionOf, RATINGS, solutionOf, TaskSchema, TYPES, WEIGHT, type Task, type TaskType } from "./tasks.ts";
@@ -179,12 +179,17 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       return { today: day0(), ai: !!o.ai, profile: p, events: service.events(pid), plans: plans(pid),
         concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), working: busy.has(c.id) })),
         chats: Object.fromEntries(all("SELECT h.cid, h.data FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", pid).map((r) => [r.cid, JSON.parse(r.data) as Chat])),
-        assistant: publicMessages(helpOf(pid)), streak: service.streak(pid) };
+        assistant: publicMessages(helpOf(pid)), streak: service.streak(pid), streakInfo: service.streakInfo(pid), ranking: service.ranking() };
     },
-    /** Tage in Folge mit Übung. Heute zählt mit, ein noch leerer heutiger Tag bricht die Folge nicht. */
-    streak(pid: string) {
-      const ds = new Set([...all("SELECT DISTINCT day FROM answers WHERE profile = ?", pid).map((r) => r.day), ...all("SELECT DISTINCT last_seen AS day FROM concepts WHERE profile = ? AND last_seen IS NOT NULL", pid).map((r) => r.day)]);
-      let d = ds.has(day0()) ? day0() : addDays(day0(), -1), n = 0; while (ds.has(d)) { n++; d = addDays(d, -1); } return n;
+    /** Lerntage eines Profils: Tage mit Antwort oder mit geübtem Konzept. */
+    streak(pid: string) { return service.streakInfo(pid).current; },
+    streakInfo(pid: string) {
+      return streakOf([...all("SELECT DISTINCT day FROM answers WHERE profile = ?", pid).map((r) => r.day as string), ...all("SELECT DISTINCT last_seen AS day FROM concepts WHERE profile = ? AND last_seen IS NOT NULL", pid).map((r) => r.day as string)], day0());
+    },
+    /** Rangliste der ganzen Familie nach aktueller Streak, bei Gleichstand nach Rekord. */
+    ranking() {
+      return service.profiles().map((p) => ({ id: p.id, name: p.name, ...service.streakInfo(p.id) }))
+        .sort((a, b) => b.current - a.current || b.best - a.best || a.name.localeCompare(b.name));
     },
     profiles: () => all("SELECT * FROM profiles ORDER BY created").map(toProfile),
     profile,

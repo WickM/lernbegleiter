@@ -53,7 +53,7 @@ const concept = (o) => ({
 
 const LEVELS = { einfach: "Einfach", mittel: "Mittel", fach: "Fachlich" };
 const makeProfile = (o) => ({
-  level: "einfach", goal: "", minutes: 15, streak: 0, age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
+  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
   panes: [{ tabs: [], active: null }], focus: 0, last: null, ...o,
   concepts: Object.fromEntries((o.concepts || []).map((c) => [c.id, c])),
 });
@@ -1088,7 +1088,7 @@ export default function Desktop({ start, onError, onLogout }) {
         <div className={p.panes.length > 1 ? "mitte geteilt" : "mitte"}>{p.panes.map((_, i) => <Pane index={i} key={p.id + i} />)}</div>
         {right && <><div className="decke rechts" onClick={() => setRight(false)} /><RightPanel /></>}
       </main>
-      <footer className="fuss"><button type="button" onClick={() => open("quiz", "due")}>{due.length} fällig</button><span aria-hidden="true">·</span><button type="button" onClick={() => fresh.length ? openNote(fresh[0].id) : open("topic", "")}>{fresh.length} neu heute</button><span aria-hidden="true">·</span><span>Streak {p.streak} {p.streak === 1 ? "Tag" : "Tage"}</span><span className="rechts">{p.ai ? "" : "KI nicht verbunden"}</span><span>{p.name}</span></footer>
+      <footer className="fuss"><button type="button" onClick={() => open("quiz", "due")}>{due.length} fällig</button><span aria-hidden="true">·</span><button type="button" onClick={() => fresh.length ? openNote(fresh[0].id) : open("topic", "")}>{fresh.length} neu heute</button><span aria-hidden="true">·</span><span title={p.ranking.map((r, i) => `${i + 1}. ${r.name}: ${r.current} (Rekord ${r.best}${r.joker ? "" : ", Joker verbraucht"})`).join("\n")}>Streak {p.streak} {p.streak === 1 ? "Tag" : "Tage"} · Rekord {p.streakInfo.best}{p.ranking.length > 1 && ` · Platz ${p.ranking.findIndex((r) => r.id === p.id) + 1} von ${p.ranking.length}`}</span><span className="rechts">{p.ai ? "" : "KI nicht verbunden"}</span><span>{p.name}</span></footer>
       {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
       {dialog?.kind === "import" && <ImportDialog onClose={endDialog} />}
       {dialog?.kind === "topic" && <TopicDialog onClose={endDialog} />}

@@ -131,7 +131,7 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 11); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 12); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.equal((await use("konzept_anlegen", { profil: "kind 1", titel: "Dunkelreaktion", ordner: "Biologie/Photosynthese", voraussetzungen: ["Lichtreaktion"] })).error, false);
   assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1 });
@@ -164,7 +164,7 @@ test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Noti
   bad = true; assert.equal((await send("x")).status, 502); bad = false;
   c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "fertig");
   const snap = (await call("GET", `/api/profile/${pid}/alles`)).body, n = snap.concepts.find((x: any) => x.id === cid);
-  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.4, "2027-01-05", 2]); assert.equal(snap.streak, 1);
+  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.4, "2027-01-05", 2]); assert.equal(snap.streak, 1); assert.equal(snap.streakInfo.best, 1); assert.ok(snap.ranking.some((r: any) => r.current === 1 && r.joker));
   assert.equal(snap.chats[cid].phase, "fertig"); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
   assert.equal((await send("mehr")).status, 409); assert.equal((await call("DELETE", `/api/konzepte/${cid}/chat`)).status, 204);
   assert.equal((await call("DELETE", `/api/fehler/${n.errors[0].id}`)).status, 204);
