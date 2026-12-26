@@ -305,7 +305,7 @@ test("Windmill: Flow erstellt Aufgaben, die App prüft das Format selbst", async
     seen.push({ url: q.url, auth: q.headers.authorization, body: b ? JSON.parse(b) : null });
     if (q.method === "POST") return void s.end(`"0190aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"`);
     s.setHeader("content-type", "application/json");
-    s.end(JSON.stringify(++polls < 2 ? { completed: false } : { completed: true, success: true, result: { aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }, { t: "karte", front: "Kaputt" }, { t: "mc", q: "x", right: "a", wrong: ["b", "c"], why: "" }], verworfen: [{ problem: "zu leicht" }], protokoll: { prompt_version: "aufgaben-1" } } }));
+    s.end(JSON.stringify(++polls < 2 ? { started: null, success: null, completed: false, result: null } : { completed: true, success: true, result: { aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }, { t: "karte", front: "Kaputt" }, { t: "mc", q: "x", right: "a", wrong: ["b", "c"], why: "" }], verworfen: [{ problem: "zu leicht" }], protokoll: { prompt_version: "aufgaben-1" } } }));
   }); }));
   const flows = createWorkflows({ url: wm, token: "wm-geheim", workspace: "admins", timeoutMs: 5000, pollMs: 1 });
   const { call, id } = await setup({ flows });

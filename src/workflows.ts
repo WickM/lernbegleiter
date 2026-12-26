@@ -5,7 +5,7 @@ import type { Config } from "./config.ts";
  *  Die App vertraut dem Ergebnis nicht: Wer aufruft, prüft es danach selbst (Schema, Regeln, Bezug). */
 export type Workflows = ReturnType<typeof createWorkflows>;
 
-const Done = z.object({ completed: z.boolean(), success: z.boolean().optional(), result: z.unknown().optional() });
+const Done = z.object({ completed: z.boolean(), success: z.boolean().nullish(), result: z.unknown().nullish() }); // Windmill schickt während des Laufs null
 
 export function createWorkflows(cfg: NonNullable<Config["workflows"]>, fetcher: typeof fetch = fetch, sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))) {
   const base = `${cfg.url}/api/w/${encodeURIComponent(cfg.workspace)}`;
