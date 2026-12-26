@@ -11,6 +11,9 @@ export LLM_URL="$(get llm_url)"
 export LLM_TOKEN="$(get llm_token)"
 export LLM_MODELL="$(get llm_modell)"
 export LLM_ZEITLIMIT_SEK="$(get llm_zeitlimit_sek)"
+export WINDMILL_URL="$(get windmill_url)"
+export WINDMILL_TOKEN="$(get windmill_token)"
+export WINDMILL_WORKSPACE="$(get windmill_workspace)"
 export AUFGABEN_FREIGEBEN="$(yn aufgaben_freigeben)"
 export BEISPIELDATEN="$(yn beispieldaten)"
 export TZ="$(get tz)"
@@ -22,5 +25,5 @@ fi
 
 mkdir -p "$DATEN_ORDNER"
 chown -R node:node "$DATEN_ORDNER"
-echo "[lernbegleiter] Daten in $DATEN_ORDNER, KI: ${LLM_URL:-aus}, MCP: $([ -n "$MCP_TOKEN" ] && echo an || echo aus)"
+echo "[lernbegleiter] Daten in $DATEN_ORDNER, KI: ${LLM_URL:-aus}, MCP: $([ -n "$MCP_TOKEN" ] && echo an || echo aus), Windmill: ${WINDMILL_URL:-aus}"
 exec su-exec node node src/server.ts

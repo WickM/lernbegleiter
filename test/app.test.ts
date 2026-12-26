@@ -14,12 +14,13 @@ import { loadConfig, type Config } from "../src/config.ts";
 import { backup, openDb } from "../src/db.ts";
 import { seed } from "../src/seed.ts";
 import { createService } from "../src/service.ts";
+import { createWorkflows, type Workflows } from "../src/workflows.ts";
 
 const PASSWORD = "familie-test-1", MCP = "m".repeat(32);
 const open: Server[] = []; after(() => open.forEach((s) => { s.close(); s.closeAllConnections(); }));
 const listen = (s: Server) => new Promise<string>((ok) => { open.push(s); s.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)); });
 
-async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string } = {}) {
+async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string; flows?: Workflows } = {}) {
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, seen: any[] = [];
   let llm: Config["llm"] = null;
   if (o.llm) {
@@ -27,7 +28,7 @@ async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?:
     llm = { url, token: "geheim", model: "openclaw/lernen", timeoutMs: 5000 };
   }
   const cfg: Config = { port: 0, dataDir: ":memory:", tz: "Europe/Vienna", password: PASSWORD, mcpToken: o.mcp ?? MCP, approve: !!o.approve, llm };
-  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, now: () => clock.now });
+  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, flows: o.flows ?? null, now: () => clock.now });
   seed(service);
   const url = await listen(createServer(createApp(service, cfg)));
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { authorization: `Bearer ${PASSWORD}` }) => {
@@ -296,4 +297,27 @@ test("Testbefunde 26.12.: Tagesbudget, Termin-Verknüpfung, Vergangenheit, Fäch
   // Prüfmeldungen auf Deutsch.
   const bad = await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Mathematik", end: "2027-01-20", minutes: 1 });
   assert.equal(bad.status, 400); assert.doesNotMatch(JSON.stringify(bad.body), /Too small|expected/);
+});
+
+test("Windmill: Flow erstellt Aufgaben, die App prüft das Format selbst", async () => {
+  const seen: any[] = []; let polls = 0;
+  const wm = await listen(createServer((q, s) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => {
+    seen.push({ url: q.url, auth: q.headers.authorization, body: b ? JSON.parse(b) : null });
+    if (q.method === "POST") return void s.end(`"0190aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"`);
+    s.setHeader("content-type", "application/json");
+    s.end(JSON.stringify(++polls < 2 ? { completed: false } : { completed: true, success: true, result: { aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }, { t: "karte", front: "Kaputt" }, { t: "mc", q: "x", right: "a", wrong: ["b", "c"], why: "" }], verworfen: [{ problem: "zu leicht" }], protokoll: { prompt_version: "aufgaben-1" } } }));
+  }); }));
+  const flows = createWorkflows({ url: wm, token: "wm-geheim", workspace: "admins", timeoutMs: 5000, pollMs: 1 });
+  const { call, id } = await setup({ flows });
+  const cid = id("Lichtreaktion");
+  const job = (await call("POST", `/api/konzepte/${cid}/aufgaben/erzeugen`, { n: 3, types: ["karte"] })).body;
+  let j = job; for (let i = 0; i < 50 && j.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 20)); j = (await call("GET", `/api/auftraege/${job.id}`)).body; }
+  assert.equal(j.status, "fertig", JSON.stringify(j)); assert.equal(j.added, 1); assert.match(j.message, /1 Aufgaben verworfen \(aufgaben-1\)/);
+  assert.equal(seen[0].url, "/api/w/admins/jobs/run/f/f/lernbegleiter/aufgaben_erstellen"); assert.equal(seen[0].auth, "Bearer wm-geheim");
+  assert.equal(seen[0].body.konzept.title, "Lichtreaktion"); assert.deepEqual(seen[0].body.formate.length, 1);
+  // Fehlschlag in Windmill: Auftrag zeigt Fehler, nichts wird gespeichert.
+  const bad = createWorkflows({ url: wm, token: "x", workspace: "admins", timeoutMs: 5000, pollMs: 1 }, (async (u: string, i: any) => i?.method === "POST" ? new Response(`"0190aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"`) : Response.json({ completed: true, success: false, result: {} })) as any);
+  const b = await setup({ flows: bad }); const bj = (await b.call("POST", `/api/konzepte/${b.id("Lichtreaktion")}/aufgaben/erzeugen`, { n: 2 })).body;
+  let k = bj; for (let i = 0; i < 50 && k.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 20)); k = (await b.call("GET", `/api/auftraege/${bj.id}`)).body; }
+  assert.equal(k.status, "fehler"); assert.match(k.message, /Windmill/);
 });
