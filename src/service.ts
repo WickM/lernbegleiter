@@ -6,6 +6,8 @@ import { move, setSection, startChat, type Chat, type Message } from "./tutor.ts
 import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
 import { tx } from "./db.ts";
 import { addDays, applyAnswer, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, today, type Memory, type Rules, type Step } from "./learn.ts";
+// Fehlermeldungen der Prüfung auf Deutsch, wie der Rest der App.
+z.config(z.locales.de());
 import { gradeTask, publicTask, questionOf, RATINGS, solutionOf, TaskSchema, TYPES, WEIGHT, type Task, type TaskType } from "./tasks.ts";
 
 /** Alle Abläufe der App. REST und MCP rufen dieselben Funktionen auf. */
@@ -82,7 +84,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     const kept = (x.items ?? []).filter((s) => s.done);
     const cs = scope(concepts(p.id), x);
     if (!cs.length) throw new AppError(400, "Zu diesem Thema gibt es noch keine Konzepte.");
-    const b = buildPlan(cs, { start: day0(), end: x.end, minutes: x.minutes, days: x.days, busy, rules: p.rules, newId: randomUUID });
+    const b = buildPlan(cs, { start: day0(), end: x.end, minutes: x.minutes, days: x.days, busy, cap: p.minutes, rules: p.rules, newId: randomUUID });
     const items = [...kept, ...b.items.filter((s) => !kept.some((k) => k.kind === s.kind && k.cid === s.cid))].sort((a, c) => a.day.localeCompare(c.day));
     return savePlan(p.id, { ...x, items, missing: b.missing });
   };
@@ -378,6 +380,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     events: (pid: string, x: { from?: string; to?: string } = {}) => { profile(pid); return all("SELECT * FROM events WHERE profile = ? AND day >= ? AND day <= ? ORDER BY day, title", pid, x.from ?? "0000", x.to ?? "9999").map(toEvent).map(({ profile: _, ...e }) => e); },
     createEvent(pid: string, x: z.output<typeof Input.event>) {
       profile(pid); own(pid, x.cids); const id = x.id ?? randomUUID();
+      if (x.day < day0() && !x.done) throw new AppError(400, "Der Termin liegt in der Vergangenheit. Bitte ein späteres Datum wählen oder als erledigt eintragen.");
       if (get("SELECT 1 FROM events WHERE id = ?", id)) throw new AppError(409, "Diesen Termin gibt es schon.");
       run("INSERT INTO events (id, profile, title, kind, day, path, cids, note, done) VALUES (?,?,?,?,?,?,?,?,?)", id, pid, x.title, x.kind, x.day, x.path, JSON.stringify(x.cids), x.note, Number(x.done));
       return { ...x, id };
@@ -386,6 +389,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     updateEvent(id: string, x: z.output<typeof Input.eventPatch>) {
       const row = get("SELECT * FROM events WHERE id = ?", id); if (!row) throw missing("Termin");
       const old = toEvent(row), e = { ...old, ...x }; own(row.profile, e.cids);
+      if (x.day && x.day !== old.day && x.day < day0() && !e.done) throw new AppError(400, "Der Termin liegt in der Vergangenheit. Bitte ein späteres Datum wählen oder als erledigt eintragen.");
       return tx(db, () => {
         run("UPDATE events SET title = ?, kind = ?, day = ?, path = ?, cids = ?, note = ?, done = ? WHERE id = ?", e.title, e.kind, e.day, e.path, JSON.stringify(e.cids), e.note, Number(e.done), id);
         const p = profile(row.profile), end = addDays(e.day, -1);
@@ -402,12 +406,16 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const p = profile(pid); own(pid, x.cids);
       const row = x.eventId ? get("SELECT * FROM events WHERE id = ? AND profile = ?", x.eventId, pid) : undefined;
       if (x.eventId && !row) throw missing("Termin");
-      const e = row && toEvent(row), end = x.end ?? (e && addDays(e.day, -1));
+      // Ohne Termin: die nächste offene Schularbeit oder den nächsten Test im selben Fach/Thema übernehmen.
+      const near = (a: string, b: string) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+      const auto = !row && x.path && !x.cids.length ? service.events(pid, { from: addDays(day0(), 1) }).find((q) => !q.done && (q.kind === "schularbeit" || q.kind === "test") && q.path && near(q.path, x.path)) : undefined;
+      const e = (row && toEvent(row)) || auto, eventId = x.eventId ?? auto?.id ?? null;
+      const last = e && addDays(e.day, -1), end = x.end && last && x.end > last ? last : x.end ?? last;
       if (!end) throw new AppError(400, "Bitte ein Zieldatum angeben.");
       if (end < day0()) throw new AppError(400, "Das Ziel liegt in der Vergangenheit oder heute ist schon der Termin.");
       if (end > addDays(day0(), 366)) throw new AppError(400, "Das Ziel darf höchstens ein Jahr entfernt sein.");
-      const before = plans(pid).find((q) => (x.eventId ? q.eventId === x.eventId : q.id === x.id));
-      return tx(db, () => makePlan(p, { id: before?.id ?? x.id ?? randomUUID(), items: before?.items, eventId: x.eventId, path: x.path || e?.path || "", cids: x.cids.length ? x.cids : e?.cids ?? [], end, minutes: x.minutes ?? p.minutes, days: x.days }));
+      const before = plans(pid).find((q) => (eventId ? q.eventId === eventId : q.id === x.id));
+      return tx(db, () => makePlan(p, { id: before?.id ?? x.id ?? randomUUID(), items: before?.items, eventId, path: x.path || e?.path || "", cids: x.cids.length ? x.cids : e?.cids ?? [], end, minutes: x.minutes ?? p.minutes, days: x.days }));
     },
     updateStep(planId: string, stepId: string, x: z.output<typeof Input.step>) {
       const row = get("SELECT * FROM plans WHERE id = ?", planId); if (!row) throw missing("Lernplan");
@@ -419,12 +427,12 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     /** Was heute ansteht: fällige Konzepte, Schritte aus Lernplänen, Termine und die nächste Prüfung. */
     todayView(pid: string) {
       const p = profile(pid), now = day0(), cs = concepts(pid).filter((c) => c.type !== "journal"), title = new Map(cs.map((c) => [c.id, c.title]));
-      const ev = service.events(pid);
+      const ev = service.events(pid), exam = ev.find((e) => !e.done && e.day >= now && (e.kind === "schularbeit" || e.kind === "test")) ?? null;
       return { date: now, minutes: p.minutes,
         due: cs.filter((c) => c.due !== null && c.due <= now).sort((a, b) => a.due!.localeCompare(b.due!)).map((c) => ({ ...pickShort(view(c, p.rules)), cards: Number(get("SELECT COUNT(*) AS n FROM tasks WHERE cid = ? AND t = 'karte' AND status = 'aktiv'", c.id)!.n) })),
-        next: learningPath(cs).filter((c) => c.last_seen === null).slice(0, 3).map((c) => pickShort(view(c, p.rules))),
+        next: bySubject(learningPath(cs).filter((c) => c.last_seen === null), exam?.path ?? "").slice(0, 3).map((c) => pickShort(view(c, p.rules))),
         steps: plans(pid).flatMap((q) => q.items.filter((s) => !s.done && s.day <= now).map((s) => ({ ...s, planId: q.id, title: s.cid ? title.get(s.cid) ?? "" : q.path }))),
-        events: ev.filter((e) => e.day === now), exam: ev.find((e) => !e.done && e.day >= now && (e.kind === "schularbeit" || e.kind === "test")) ?? null };
+        events: ev.filter((e) => e.day === now), exam };
     },
     progress(pid: string, path = "") {
       const p = profile(pid), cs = concepts(pid).filter((c) => inPath(c, path)), count = { neu: 0, unsicher: 0, sicher: 0, gemeistert: 0 } as Record<string, number>;
@@ -435,5 +443,14 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   };
   return service;
 }
+/** Reihum je Fach, damit kein Fach aus „Als Nächstes“ verschwindet. Das Fach der nächsten Prüfung zuerst. */
+const bySubject = <T extends { path: string }>(xs: T[], first: string) => {
+  const subj = (p: string) => p.split("/")[0] ?? "", g = new Map<string, T[]>();
+  if (first) g.set(subj(first), []);
+  xs.forEach((x) => { const k = subj(x.path); g.set(k, [...(g.get(k) ?? []), x]); });
+  const qs = [...g.values()], out: T[] = [];
+  while (qs.some((q) => q.length)) qs.forEach((q) => { const x = q.shift(); if (x) out.push(x); });
+  return out;
+};
 const pickShort = (c: Concept & { status: string }) => ({ id: c.id, title: c.title, path: c.path, status: c.status, mastery: c.mastery, due: c.due });
 export { TaskSchema };

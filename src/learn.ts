@@ -41,19 +41,19 @@ export function learningPath<T extends { id: string; prereq: string[] }>(cs: T[]
   return out;
 }
 
-/** Verteilt Lernen, Karten, Quiz und Test auf die Lerntage. busy: Minuten, die andere Pläne schon belegen. */
-export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; rules: Rules; newId: () => string }) {
+/** Verteilt Lernen, Karten, Quiz und Test auf die Lerntage. busy: Minuten, die andere Pläne schon belegen. cap: Tagesbudget des Profils über alle Pläne. */
+export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; cap?: number; rules: Rules; newId: () => string }) {
   const n = daysBetween(o.start, o.end);
   const learn = Array.from({ length: Math.max(0, n + 1) }, (_, i) => addDays(o.start, i)).filter((d) => o.days[weekday(d)]);
   const items: Step[] = []; let missing = 0;
   if (!learn.length) return { items, missing: cs.length };
   const testDay = learn[learn.length - 1]!, before = learn.length > 1 ? learn.slice(0, -1) : learn;
-  const free: Record<string, number> = Object.fromEntries(learn.map((d) => [d, Math.max(0, o.minutes - (o.busy?.[d] ?? 0))]));
+  const free: Record<string, number> = Object.fromEntries(learn.map((d) => [d, Math.max(0, Math.min(o.minutes, (o.cap ?? o.minutes) - (o.busy?.[d] ?? 0)))]));
   const testMin = Math.min(o.minutes, 15);
   free[testDay]! -= testMin;
-  const put = (kind: Step["kind"], cid: string, min: number, from: string) => {
+  const put = (kind: Step["kind"], cid: string, min: number, from: string, optional = false) => {
     const d = before.find((x) => x >= from && free[x]! >= min);
-    if (!d) { missing++; return null; }
+    if (!d) { if (!optional) missing++; return null; }
     free[d]! -= min; items.push({ id: o.newId(), kind, cid, min, day: d, done: false }); return d;
   };
   let from = o.start;
@@ -67,6 +67,11 @@ export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; mi
     from = d;
     const k = put("karten", c.id, 5, addDays(d, 1)); if (k) put("quiz", c.id, 5, addDays(k, 2));
   }
+  // Auffrischen: Wer vor dem Test länger als 4 Tage nicht dran war, bekommt in den letzten Tagen noch ein Quiz.
+  const last = new Map<string, string>();
+  items.forEach((s) => { if (s.cid && (last.get(s.cid) ?? "") < s.day) last.set(s.cid, s.day); });
+  const refresh = [addDays(testDay, -3), o.start].sort()[1]!;
+  for (const [c, d] of last) if (daysBetween(d, testDay) > 4) put("quiz", c, 5, refresh > d ? refresh : addDays(d, 1), true);
   items.push({ id: o.newId(), kind: "test", cid: null, min: testMin, day: testDay, done: false });
   return { items: items.sort((a, b) => a.day.localeCompare(b.day)), missing };
 }

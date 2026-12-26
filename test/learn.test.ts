@@ -43,3 +43,10 @@ test("Die App bekommt nie die Lösung vorab", () => {
   xs.slice(1).forEach((x) => assert.doesNotMatch(JSON.stringify(publicTask("i", "c", x)), /GEHEIM|GRUND/)); assert.doesNotMatch(JSON.stringify(publicTask("i", "c", xs[0]!)), /GRUND|right/);
   for (let i = 0; i < 50; i++) assert.notDeepEqual((publicTask("id" + i, "c", { t: "reihe", q: "?", steps: ["1", "2", "3"], why: "" }) as any).steps, ["1", "2", "3"]);
 });
+
+test("Lernplan: Auffrischen kurz vor dem Test, wenn sonst eine lange Lücke bleibt", () => {
+  let n = 0; const p = buildPlan([{ ...fresh, id: "a", prereq: [] }], { start: "2027-01-04", end: "2027-01-20", minutes: 15, days: [true, true, true, true, true, true, true], rules: DEFAULT_RULES, newId: () => String(n++) });
+  const quiz = p.items.filter((x) => x.kind === "quiz"); assert.equal(quiz.length, 2); assert.ok(quiz[1]!.day >= "2027-01-17", quiz[1]!.day); assert.equal(p.missing, 0);
+  const short = buildPlan([{ ...fresh, id: "a", prereq: [] }], { start: "2027-01-04", end: "2027-01-09", minutes: 15, days: [true, true, true, true, true, true, true], rules: DEFAULT_RULES, newId: () => String(n++) });
+  assert.equal(short.items.filter((x) => x.kind === "quiz").length, 1, "kurzer Plan ohne Extra-Quiz");
+});

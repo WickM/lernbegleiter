@@ -129,13 +129,17 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 10); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 11); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.equal((await use("konzept_anlegen", { profil: "kind 1", titel: "Dunkelreaktion", ordner: "Biologie/Photosynthese", voraussetzungen: ["Lichtreaktion"] })).error, false);
   assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1 });
   const e = JSON.parse((await use("termin_eintragen", { profil: "Kind 1", titel: "Bio-Schularbeit", art: "schularbeit", datum: "2027-01-25", ordner: "Biologie" })).text);
   assert.equal(JSON.parse((await use("lernplan_erstellen", { profil: "Kind 1", termin_id: e.id })).text).end, "2027-01-24");
   assert.equal((await use("heute", { profil: "Niemand" })).error, true);
+  const k = JSON.parse((await use("konzept_anlegen", { profil: "Kind 1", titel: "Brüche kürzen", ordner: "Mathematik/Bruchrechnen" })).text);
+  assert.match(k.hinweis, /Brüche addieren/);
+  const pre = JSON.parse((await use("voraussetzungen_setzen", { profil: "Kind 1", konzept: "Brüche addieren", voraussetzungen: ["Brüche kürzen"] })).text);
+  assert.deepEqual(pre.prereq, [k.id]); assert.equal((await use("voraussetzungen_setzen", { profil: "Kind 1", konzept: "Brüche kürzen", voraussetzungen: ["Brüche kürzen"] })).error, true);
   assert.equal((await call("GET", `/api/profile/${pid}/termine`)).body.length, 2); await c.close();
   const off = await setup({ mcp: "" }); assert.equal((await fetch(off.url + "/mcp", { method: "POST" })).status, 404);
 });
@@ -207,4 +211,25 @@ test("Assistent: schlägt vor, speichert erst nach Bestätigung, einmal", async 
   assert.equal(m.suggestions.length, 2); assert.match(m.text, /noch einmal genauer/); assert.equal(m.suggestions[1].open.target, "quiz"); await tap(m.suggestions[0].id, false); await tap(m.suggestions[0].id); assert.equal((await list("termine")).length, 2);
   assert.equal((await list("alles") as any).assistant.length, 6); next = 500; assert.equal((await say("x", [])).status, 502); assert.equal((await list("alles") as any).assistant.length, 6);
   assert.equal((await call("DELETE", `/api/profile/${pid}/assistent`)).status, 204); const none = await setup(); assert.equal((await none.call("POST", `/api/profile/${none.pid}/assistent`, { id: mid, text: "x" })).status, 503);
+});
+
+test("Testbefunde 26.12.: Tagesbudget, Termin-Verknüpfung, Vergangenheit, Fächer in „heute“, deutsche Meldungen", async () => {
+  const { call, pid } = await setup();
+  // „Als Nächstes“ zeigt jedes Fach, nicht nur das der Prüfung.
+  const today = (await call("GET", `/api/profile/${pid}/heute`)).body;
+  assert.ok(today.next.some((c: any) => c.path.startsWith("Mathematik")), JSON.stringify(today.next));
+  // Termine in der Vergangenheit nur als erledigt.
+  assert.equal((await call("POST", `/api/profile/${pid}/termine`, { title: "alt", kind: "hausuebung", day: "2027-01-01" })).status, 400);
+  assert.equal((await call("POST", `/api/profile/${pid}/termine`, { title: "alt", kind: "hausuebung", day: "2027-01-01", done: true })).status, 201);
+  // Ein Plan für ein Fach übernimmt die Schularbeit dazu und endet spätestens am Tag davor.
+  const e = (await call("POST", `/api/profile/${pid}/termine`, { title: "Mathe-SA", kind: "schularbeit", day: "2027-01-22", path: "Mathematik" })).body;
+  const plan = (await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Mathematik/Bruchrechnen", end: "2027-01-30", minutes: 30 })).body;
+  assert.equal(plan.eventId, e.id); assert.equal(plan.end, "2027-01-21");
+  // Alle Pläne zusammen bleiben im Tagesbudget des Profils (15 Minuten), außer am Prüfungstag selbst.
+  const all = (await call("GET", `/api/profile/${pid}/lernplaene`)).body as any[], per: Record<string, number> = {};
+  all.flatMap((p) => p.items.filter((s: any) => s.kind !== "test")).forEach((s: any) => { per[s.day] = (per[s.day] ?? 0) + s.min; });
+  assert.ok(Object.values(per).every((m) => m <= 15), JSON.stringify(per));
+  // Prüfmeldungen auf Deutsch.
+  const bad = await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Mathematik", end: "2027-01-20", minutes: 1 });
+  assert.equal(bad.status, 400); assert.doesNotMatch(JSON.stringify(bad.body), /Too small|expected/);
 });
