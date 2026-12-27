@@ -57,6 +57,10 @@ function toProfile(x, old) {
 
 /* ───── Zustand ───── */
 
+// Der Server führt einen neuen Plan mit dem Plan desselben Termins zusammen. Dann gilt seine id.
+const movedPlans = new Map();
+export const planId = (id) => movedPlans.get(id) ?? id;
+
 const remember = (s) => { try {
   localStorage.setItem("lb-app", JSON.stringify({ theme: s.theme, active: s.active }));
   Object.values(s.profiles).forEach((p) => localStorage.setItem("lb-ui-" + p.id, JSON.stringify(Object.fromEntries(UI_KEYS.map((k) => [k, p[k]])))));
@@ -140,9 +144,9 @@ export function createStore(reducer, start, onError) {
     const was = old.plans || {}, now = p.plans;
     Object.keys(was).filter((id) => !now[id]).forEach((id) => enqueue(pid, () => api("DELETE", `/lernplaene/${id}`)));
     Object.values(now).filter((x) => x !== was[x.id]).forEach((x) => {
-      const o = was[x.id], same = o && x.items.length === o.items.length && x.items.every((s) => o.items.some((y) => y.id === s.id));
+      const o = was[x.id], same = !x.pending && o && x.items.length === o.items.length && x.items.every((s) => o.items.some((y) => y.id === s.id));
       if (same) x.items.forEach((s) => { const y = o.items.find((z) => z.id === s.id); if (y.done !== s.done || y.day !== s.day) enqueue(pid, () => api("PATCH", `/lernplaene/${x.id}/schritte/${s.id}`, { done: s.done, day: iso(s.day) })); });
-      else enqueue(pid, () => api("POST", `/profile/${pid}/lernplaene`, { id: x.id, eventId: x.eventId ?? null, path: x.path, cids: sidOf(p, x.cids || []), end: iso(x.end), minutes: x.minutes, days: x.days }));
+      else enqueue(pid, async () => { const r = await api("POST", `/profile/${pid}/lernplaene`, { id: x.id, eventId: x.eventId ?? null, path: x.path, cids: sidOf(p, x.cids || []), end: iso(x.end), minutes: x.minutes, days: x.days }); if (r.id !== x.id) movedPlans.set(x.id, r.id); });
     });
   }
 

@@ -6,9 +6,9 @@
  * Was Handy und Computer gleich brauchen, steht in gemeinsam.jsx.
  */
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
-import { shrink, uid, useServer } from "./verbindung.js";
+import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
-import { clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
 /* ───────────────────────── 2 Grundlagen ───────────────────────── */
@@ -17,42 +17,9 @@ const note = (ref) => ({ id: "note:" + ref, kind: "note", ref });
 
 /* ───────────────────────── 3 Lernplan ───────────────────────── */
 
-/* Lernplan: verteilt Lernen, Karten, Quiz und Test auf die Lerntage bis zum Ziel. */
-// busy: Minuten, die andere Pläne an einem Tag schon belegen.
-function buildPlan(cs, { end, minutes, days, busy = {} }) {
-  const learn = Array.from({ length: end + 1 }, (_, i) => i).filter((d) => days[weekday(d)]);
-  if (!learn.length) return { items: [], missing: cs.length };
-  const testDay = learn[learn.length - 1]; const before = learn.length > 1 ? learn.slice(0, -1) : learn;
-  const free = Object.fromEntries(learn.map((d) => [d, Math.max(0, minutes - (busy[d] || 0))])); const items = []; let missing = 0;
-  const testMin = Math.min(minutes, 15);
-  free[testDay] -= testMin;
-  const put = (kind, cid, min, from) => {
-    const d = before.find((x) => x >= from && free[x] >= min);
-    if (d === undefined) { missing++; return null; }
-    free[d] -= min; items.push({ id: uid(), kind, cid, min, day: d, done: false }); return d;
-  };
-  let from = 0;
-  learningPath(cs).forEach((c) => {
-    if (isSafe(c)) { put("karten", c.id, 5, Math.max(0, Math.min(c.due ?? 0, testDay - 1))); return; }
-    const d = put("lernen", c.id, 10, from); if (d === null) return;
-    from = d; const k = put("karten", c.id, 5, d + 1); if (k !== null) put("quiz", c.id, 5, k + 2);
-  });
-  items.push({ id: uid(), kind: "test", cid: null, min: testMin, day: testDay, done: false });
-  return { items: items.sort((a, b) => a.day - b.day), missing };
-}
-
 // Leere cids bedeuten: alles aus dem Ordner oder Fach.
 const scopeOf = (p, x) => Object.values(p.concepts).filter((c) => c.type !== "journal" && (x.cids?.length ? x.cids.includes(c.id) : x.path && inFolder(c, x.path)));
 const planSteps = (p) => Object.values(p.plans || {}).flatMap((pl) => pl.items.map((x) => ({ ...x, pid: pl.id, path: pl.path, cids: pl.cids })));
-/** Berechnet einen Plan (neu). Erledigte Schritte bleiben, andere Pläne belegen ihre Minuten. */
-const makePlan = (p, o) => {
-  const f = { id: uid(), eventId: null, cids: [], ...o }; const busy = {};
-  planSteps(p).forEach((x) => { if (x.pid !== f.id && !x.done) busy[x.day] = (busy[x.day] || 0) + x.min; });
-  const kept = (o.items || []).filter((x) => x.done); const b = buildPlan(scopeOf(p, f), { ...f, busy });
-  const items = [...kept, ...b.items.filter((x) => !kept.some((k) => k.kind === x.kind && k.cid === x.cid))].sort((x, y) => x.day - y.day);
-  return { ...f, items, missing: b.missing };
-};
-
 /* ───────────────────────── 4 Reducer ───────────────────────── */
 
 const openTab = (p, tab, paneIndex = p.focus) => {
@@ -108,12 +75,8 @@ function reducer(s, a) {
       const chat = chatOf(p, p.concepts[a.id]);
       return { ...p, chats: { ...p.chats, [a.id]: { ...chat, typing: true, msgs: [...chat.msgs, { id: uid(), who: "u", text: a.text }] } } };
     });
-    case "event": return withProfile(s, pid, (p) => { // anlegen oder ändern; ändern sich Datum oder Stoff, rechnet der Plan neu
-      const old = (p.events || []).find((e) => e.id === a.event.id); const plans = { ...p.plans };
-      const scope = old && (old.path !== a.event.path || old.cids.join("|") !== a.event.cids.join("|"));
-      if (old && (scope || old.day !== a.event.day)) Object.values(plans).forEach((x) => { if (x.eventId === old.id) plans[x.id] = makePlan(p, { ...x, end: Math.max(1, a.event.day - 1), ...(scope ? { path: a.event.path, cids: a.event.cids } : {}) }); });
-      return { ...p, plans, events: [...(p.events || []).filter((e) => e.id !== a.event.id), a.event] };
-    });
+    // anlegen oder ändern; Datum oder Stoff neu: Den Lernplan dazu rechnet der Server neu, er kommt mit dem nächsten Laden
+    case "event": return withProfile(s, pid, (p) => ({ ...p, events: [...(p.events || []).filter((e) => e.id !== a.event.id), a.event] }));
     case "delEvent": return withProfile(s, pid, (p) => ({ ...p, events: p.events.filter((e) => e.id !== a.id), plans: Object.fromEntries(Object.entries(p.plans || {}).filter(([, x]) => x.eventId !== a.id)) }));
     case "resetChat": return withProfile(s, pid, (p) => { const chats = { ...p.chats }; delete chats[a.id]; return { ...p, chats }; });
     case "addConcepts": return withProfile(s, pid, (p) => {
@@ -423,7 +386,7 @@ function PlanView({ preset }) {
   const plans = p.plans || {};
   const ev = preset?.startsWith("neu:") ? (p.events || []).find((e) => e.id === preset.slice(4)) : null;
   const [cur, setCur] = useState(ev ? Object.values(plans).find((x) => x.eventId === ev.id)?.id : plans[preset] ? preset : Object.values(plans).find((x) => !preset || x.path === preset)?.id);
-  const plan = plans[cur];
+  const plan = plans[planId(cur)];
   const topics = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder))];
   const [edit, setEdit] = useState(!plan);
   const blank = { path: topics[0] || "", cids: [], eventId: null, end: 13, minutes: p.minutes, days: [true, true, true, true, true, false, true] };
@@ -431,7 +394,7 @@ function PlanView({ preset }) {
   if (!topics.length) return <Empty />;
   const nameOf = (x) => (p.events || []).find((e) => e.id === x.eventId)?.title || topicOf(x.path);
   const save = (x) => dispatch({ type: "patchProfile", patch: { plans: { ...plans, [x.id]: x } } });
-  if (edit) return <div className="blatt plan"><h1>Lernplan erstellen</h1><form onSubmit={(e) => { e.preventDefault(); const x = makePlan(p, f); save(x); setCur(x.id); setEdit(false); }}>
+  if (edit) return <div className="blatt plan"><h1>Lernplan erstellen</h1><form onSubmit={(e) => { e.preventDefault(); const x = requestPlan(f, f.eventId ? Object.values(plans).find((y) => y.eventId === f.eventId) : undefined); save(x); setCur(x.id); setEdit(false); }}>
     <label>Thema<select value={f.path} onChange={(e) => setF({ ...f, path: e.target.value, cids: [] })}>{[...new Set([f.path, ...topics])].map((t) => <option key={t} value={t}>{t.replace(/\//g, " / ")}</option>)}</select></label>
     {f.cids.length > 0 && <p>Nur diese Konzepte: {f.cids.join(", ")}. <button type="button" className="wl" onClick={() => setF({ ...f, cids: [] })}>Ganzes Thema nehmen</button></p>}
     <label>Ziel oder Prüfung am<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(f.end)} onChange={(e) => e.target.value && setF({ ...f, end: clamp(dayOffset(e.target.value), 1, 120) })} /></label>
@@ -444,6 +407,7 @@ function PlanView({ preset }) {
   const others = Object.keys(plans);
   return <div className="blatt plan">{others.length > 1 && <div className="wahl" role="group" aria-label="Lernpläne">{others.map((k) => <button type="button" key={k} aria-pressed={k === cur} onClick={() => setCur(k)}>{nameOf(plans[k])}</button>)}</div>}
     <p className="pfad">Lernplan bis {fmtDate(plan.end)}</p><h1>{nameOf(plan)}</h1>
+    {plan.pending && <p role="status">Der Plan wird berechnet.</p>}
     {plan.items.length > 0 && <div className="qkopf"><span>{done} von {plan.items.length} Schritten erledigt</span><Bar value={done / plan.items.length} /></div>}
     {plan.missing > 0 && <p className="warnung">{plan.missing === 1 ? "Ein Schritt passt" : `${plan.missing} Schritte passen`} nicht mehr vor das Ziel. Plane mehr Minuten, mehr Lerntage oder ein späteres Datum ein.</p>}
     {Object.entries(by).map(([d, xs]) => <section key={d} className={+d === 0 ? "heute" : ""}><h2>{+d === 0 ? "Heute" : `${DAYS[weekday(+d)]}, ${fmtDate(+d).slice(0, 6)}`}<span>{xs.reduce((a, x) => a + x.min, 0)} Min.</span></h2>
