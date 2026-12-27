@@ -1,4 +1,9 @@
 # Changelog
+## 0.5.1
+- Behoben: Nach einem Tutor-Gespräch galt ein schon geübtes Konzept als nicht fällig, obwohl seine Aufgaben laut FSRS fällig waren. Der Tutor setzte den Termin noch nach SM-2.
+- Lernpläne rechnet nur noch der Server. Bisher rechnete die Oberfläche einen eigenen Plan, der nach dem Laden umsprang. Beim Anlegen steht kurz „Der Plan wird berechnet“.
+- Behoben: Hängte der Server einen neuen Plan an eine Schularbeit mit bestehendem Plan, zeigte die Oberfläche wieder das leere Formular.
+- Intern: Gemeinsame Teile von Handy und Computer stehen in `oberflaeche/gemeinsam.jsx`.
 ## 0.5.0
 - Wiederholung pro Aufgabe und Karte mit FSRS (`ts-fsrs`, Zielbehaltensquote 90 %, höchstens 365 Tage, leichte Streuung der Termine). Bisher galt ein Termin pro Konzept nach SM-2.
 - Ein Konzept ist fällig, sobald seine früheste Aufgabe fällig ist. Die Mastery bleibt pro Konzept.

@@ -340,3 +340,14 @@ test("FSRS: alte Antworten werden beim Update einmal nachgespielt", async () => 
   assert.equal(rv.length, 1); assert.ok(rv[0].due > "2027-01-05"); assert.equal(s.concept(c.id).due, rv[0].due);
   createService(db, opts); assert.equal((db.prepare("SELECT COUNT(*) AS n FROM reviews").get() as any).n, 1); db.close();
 });
+
+test("Tutor überschreibt den FSRS-Termin eines geübten Konzepts nicht", async () => {
+  const { call, pid, id, clock } = await setup({ llm: () => ({ verdict: "richtig", error: "", reply: "Gut" }) }); const cid = id("Brüche addieren");
+  const run = (await call("POST", `/api/profile/${pid}/durchlaeufe`, { mode: "quiz", cids: [cid], types: ["rechnen"] })).body;
+  await call("POST", `/api/durchlaeufe/${run.id}/antworten`, { task: run.tasks[0].id, answer: "9" });
+  const fsrs = (await call("GET", `/api/konzepte/${cid}`)).body.due; assert.ok(fsrs);
+  clock.now = new Date("2027-01-09T10:00:00Z"); // ein paar Tage später, sonst lässt SM-2 den Tag unverändert
+  let c: any; for (let i = 0; i < 12 && c?.phase !== "fertig"; i++) c = (await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: "Antwort " + i })).body;
+  assert.equal(c.phase, "fertig");
+  assert.equal((await call("GET", `/api/konzepte/${cid}`)).body.due, fsrs);
+});

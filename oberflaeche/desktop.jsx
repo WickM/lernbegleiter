@@ -1,132 +1,26 @@
 /*
  * Oberfläche für den Computer.
  *
- * Aufbau: 1 Hilfsfunktionen · 2 Grundlagen · 3 Lernplan · 4 Reducer · 5 Bausteine
- *         6 Ansichten · 7 Dialoge · 8 App · 9 CSS
+ * Aufbau: Grundlagen · Lernplan · Reducer · Ansichten · Dialoge · App · CSS
+ *
+ * Was Handy und Computer gleich brauchen, steht in gemeinsam.jsx.
  */
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
-import { shrink, uid, useServer } from "./verbindung.js";
+import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
-
-/* ───────────────────────── 1 Hilfsfunktionen ───────────────────────── */
-
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const round2 = (x) => Math.round(x * 100) / 100;
-const num = (x) => x.toFixed(2).replace(".", ",");
-
-// Termine werden als Abstand in Tagen zu heute gehalten (0 = heute, -2 = vorgestern).
-const dayDate = (off) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + off); return d; };
-const fmtDate = (off) => dayDate(off).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-const relDay = (off) => off === null || off === undefined ? "noch offen"
-  : off === 0 ? "heute" : off === 1 ? "morgen" : off === -1 ? "gestern"
-  : off > 0 ? `in ${off} Tagen` : `vor ${-off} Tagen`;
-
-const STATUS = {
-  neu: { label: "neu", color: "var(--neu)" },
-  unsicher: { label: "unsicher", color: "var(--unsicher)" },
-  sicher: { label: "sicher", color: "var(--sicher)" },
-  gemeistert: { label: "gemeistert", color: "var(--gemeistert)" },
-};
-// Lernregeln: Vorgaben, je Profil einstellbar (Dialog „Lernregeln einstellen“).
-const DEFAULT_RULES = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 };
-// Regeln des Profils, das gerade gezeigt oder verändert wird. Gesetzt in `reducer` und in der App.
-let rules = DEFAULT_RULES;
-const applyRules = (p) => { rules = p?.rules || DEFAULT_RULES; };
-// „Neu“ heißt: noch nie geübt.
-const statusOf = (c) => c.last_seen === null ? "neu" : c.mastery >= rules.master ? "gemeistert" : c.mastery >= rules.safe ? "sicher" : "unsicher";
-const isDue = (c) => c.type !== "journal" && c.due !== null && c.due <= 0;
-
-const linkTargets = (body) => [...body.matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)].map((m) => m[1]);
-const linksOf = (c) => [...new Set([...linkTargets(c.body), ...c.prereqs])].filter((t) => t !== c.id);
-const topicOf = (path) => path.split("/").pop();
-const inFolder = (c, path) => c.type !== "journal" && (path === "" || c.folder === path || c.folder.startsWith(path + "/"));
 
 /* ───────────────────────── 2 Grundlagen ───────────────────────── */
 
-const LEER = "_Noch leer. Wenn du es dem Tutor erklären kannst, steht deine Erklärung hier._";
-
-const concept = (o) => ({
-  type: "concept", mastery: 0, due: null, last_seen: null, source: "", ef: 2.5, interval: 0, reps: 0,
-  tags: [], prereqs: [], errors: [], ...o,
-});
-
-const LEVELS = { einfach: "Einfach", mittel: "Mittel", fach: "Fachlich" };
-const makeProfile = (o) => ({
-  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
-  panes: [{ tabs: [], active: null }], focus: 0, last: null, ...o,
-  concepts: Object.fromEntries((o.concepts || []).map((c) => [c.id, c])),
-});
 const note = (ref) => ({ id: "note:" + ref, kind: "note", ref });
 
 /* ───────────────────────── 3 Lernplan ───────────────────────── */
 
-/* Lernplan: verteilt Lernen, Karten, Quiz und Test auf die Lerntage bis zum Ziel. */
-const PLAN_KIND = { lernen: "Mit dem Tutor lernen", karten: "Karteikarten", quiz: "Quiz", test: "Abschlusstest" };
-const weekday = (off) => (dayDate(off).getDay() + 6) % 7;
-// busy: Minuten, die andere Pläne an einem Tag schon belegen.
-function buildPlan(cs, { end, minutes, days, busy = {} }) {
-  const learn = Array.from({ length: end + 1 }, (_, i) => i).filter((d) => days[weekday(d)]);
-  if (!learn.length) return { items: [], missing: cs.length };
-  const testDay = learn[learn.length - 1]; const before = learn.length > 1 ? learn.slice(0, -1) : learn;
-  const free = Object.fromEntries(learn.map((d) => [d, Math.max(0, minutes - (busy[d] || 0))])); const items = []; let missing = 0;
-  const testMin = Math.min(minutes, 15);
-  free[testDay] -= testMin;
-  const put = (kind, cid, min, from) => {
-    const d = before.find((x) => x >= from && free[x] >= min);
-    if (d === undefined) { missing++; return null; }
-    free[d] -= min; items.push({ id: uid(), kind, cid, min, day: d, done: false }); return d;
-  };
-  let from = 0;
-  learningPath(cs).forEach((c) => {
-    if (isSafe(c)) { put("karten", c.id, 5, Math.max(0, Math.min(c.due ?? 0, testDay - 1))); return; }
-    const d = put("lernen", c.id, 10, from); if (d === null) return;
-    from = d; const k = put("karten", c.id, 5, d + 1); if (k !== null) put("quiz", c.id, 5, k + 2);
-  });
-  items.push({ id: uid(), kind: "test", cid: null, min: testMin, day: testDay, done: false });
-  return { items: items.sort((a, b) => a.day - b.day), missing };
-}
-
 // Leere cids bedeuten: alles aus dem Ordner oder Fach.
 const scopeOf = (p, x) => Object.values(p.concepts).filter((c) => c.type !== "journal" && (x.cids?.length ? x.cids.includes(c.id) : x.path && inFolder(c, x.path)));
 const planSteps = (p) => Object.values(p.plans || {}).flatMap((pl) => pl.items.map((x) => ({ ...x, pid: pl.id, path: pl.path, cids: pl.cids })));
-/** Berechnet einen Plan (neu). Erledigte Schritte bleiben, andere Pläne belegen ihre Minuten. */
-const makePlan = (p, o) => {
-  const f = { id: uid(), eventId: null, cids: [], ...o }; const busy = {};
-  planSteps(p).forEach((x) => { if (x.pid !== f.id && !x.done) busy[x.day] = (busy[x.day] || 0) + x.min; });
-  const kept = (o.items || []).filter((x) => x.done); const b = buildPlan(scopeOf(p, f), { ...f, busy });
-  const items = [...kept, ...b.items.filter((x) => !kept.some((k) => k.kind === x.kind && k.cid === x.cid))].sort((x, y) => x.day - y.day);
-  return { ...f, items, missing: b.missing };
-};
-
-/** Übernimmt Änderungen und merkt sich, welche Properties kurz hervorgehoben werden. */
-const applyPatch = (c, patch) => {
-  const next = { ...c, ...patch };
-  if (patch.mastery !== undefined) next.mastery = round2(clamp(patch.mastery));
-  const keys = ["mastery", "due", "last_seen", "source", "tags", "errors", "body", "ef", "interval", "reps"].filter((k) => next[k] !== c[k]);
-  if (statusOf(next) !== statusOf(c)) keys.push("status");
-  if (keys.length) next.flash = { at: Date.now(), id: uid(), keys, delta: round2(next.mastery - c.mastery) };
-  return next;
-};
-const describeChange = (a, b) => {
-  const out = [];
-  if (a.mastery !== b.mastery) out.push(`Mastery ${num(a.mastery)} → ${num(b.mastery)}`);
-  if (statusOf(a) !== statusOf(b)) out.push(`Status: ${statusOf(b)}`);
-  if (a.due !== b.due) out.push(`fällig: ${relDay(b.due)}`);
-  if (a.errors.length < b.errors.length) out.push("Fehler notiert");
-  if (a.body !== b.body) out.push("Erklärung in der Notiz");
-  return out.join(" · ");
-};
-
-const RUNGS = ["Denkfrage", "Hinweis", "Stärkerer Hinweis", "Teillösung", "Lösung"];
-
-const startChat = (c) => ({ phase: "vorwissen", stage: 0, tries: 0, maxStage: 0, retry: 0, typing: false,
-  msgs: [{ id: "m0", who: "t", text: `Was weißt du schon über „${c.id}“?` }] });
-const chatOf = (p, c) => p.chats[c.id] || startChat(c);
-
 /* ───────────────────────── 4 Reducer ───────────────────────── */
-
-const withProfile = (s, pid, fn) => ({ ...s, profiles: { ...s.profiles, [pid]: fn(s.profiles[pid]) } });
 
 const openTab = (p, tab, paneIndex = p.focus) => {
   const panes = p.panes.map((pane, i) => i !== paneIndex ? pane
@@ -181,12 +75,8 @@ function reducer(s, a) {
       const chat = chatOf(p, p.concepts[a.id]);
       return { ...p, chats: { ...p.chats, [a.id]: { ...chat, typing: true, msgs: [...chat.msgs, { id: uid(), who: "u", text: a.text }] } } };
     });
-    case "event": return withProfile(s, pid, (p) => { // anlegen oder ändern; ändern sich Datum oder Stoff, rechnet der Plan neu
-      const old = (p.events || []).find((e) => e.id === a.event.id); const plans = { ...p.plans };
-      const scope = old && (old.path !== a.event.path || old.cids.join("|") !== a.event.cids.join("|"));
-      if (old && (scope || old.day !== a.event.day)) Object.values(plans).forEach((x) => { if (x.eventId === old.id) plans[x.id] = makePlan(p, { ...x, end: Math.max(1, a.event.day - 1), ...(scope ? { path: a.event.path, cids: a.event.cids } : {}) }); });
-      return { ...p, plans, events: [...(p.events || []).filter((e) => e.id !== a.event.id), a.event] };
-    });
+    // anlegen oder ändern; Datum oder Stoff neu: Den Lernplan dazu rechnet der Server neu, er kommt mit dem nächsten Laden
+    case "event": return withProfile(s, pid, (p) => ({ ...p, events: [...(p.events || []).filter((e) => e.id !== a.event.id), a.event] }));
     case "delEvent": return withProfile(s, pid, (p) => ({ ...p, events: p.events.filter((e) => e.id !== a.id), plans: Object.fromEntries(Object.entries(p.plans || {}).filter(([, x]) => x.eventId !== a.id)) }));
     case "resetChat": return withProfile(s, pid, (p) => { const chats = { ...p.chats }; delete chats[a.id]; return { ...p, chats }; });
     case "addConcepts": return withProfile(s, pid, (p) => {
@@ -198,123 +88,6 @@ function reducer(s, a) {
     });
     default: return s;
   }
-}
-
-const newConcept = (id, folder, source, extra) => concept({
-  id, folder, source, tags: [topicOf(folder).toLowerCase().replace(/\s+/g, "-")],
-  body: `## Eigene Erklärung\n${LEER}\n\n## Typische Fehler\n\n## Beispiele\n\n## Verbindungen\n`, ...extra,
-});
-
-/* ───────────────────────── 5 Bausteine ───────────────────────── */
-
-const Ctx = createContext(null);
-const useApp = () => useContext(Ctx);
-
-const PATHS = {
-  chat: "M5 5h14v11h-8l-4 4v-4H5z",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6L6 18",
-  chevron: "M9 6l6 6-6 6", import: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14", graph: "M6 7a2 2 0 1 0 0-.1M18 6a2 2 0 1 0 0-.1M13 18a2 2 0 1 0 0-.1M7.5 8.5l4.5 8M16.5 7.5l-3 8.500M8 6.900l8-.6",
-  left: "M4 5h16v14H4zM9.500 5v14", right: "M4 5h16v14H4zM14.500 5v14", split: "M4 5h16v14H4zM12 5v14", edit: "M5 19l1-4L16.500 4.500l3 3L9 18z", read: "M12 7c-2-1.500-5-2-8-1.500v12c3-.5 6 0 8 1.500 2-1.500 5-2 8-1.500v-12c-3-.5-6 0-8 1.500zM12 7v12",
-  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.400 1.400M17.600 17.600L19 19M19 5l-1.400 1.400M6.400 17.600L5 19", moon: "M19 14.500A8 8 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z",
-  cmd: "M5 7l5 5-5 5M12.500 17H19", play: "M8 5.500v13l10-6.500z", pause: "M8 5v14M16 5v14", reset: "M5 12a7 7 0 1 0 2.300-5.200M5 4v4h4", send: "M5 12h13M12.500 6l6 6-6 6",
-  kal: "M5 6h14v14H5zM5 10.500h14M9 4v4M15 4v4", cards: "M8 4h11v12H8zM5 8v12h11", book: "M6 4h12v16H7.500A1.500 1.500 0 0 1 6 18.500zM6 17h12", quiz: "M5 6l1.500 1.500L9 5M5 12.500L6.500 14 9 11.500M12 7h7M12 13h7M12 19h7M5.500 19h2", check: "M5 12.500l4.500 4.500L19 7.500", file: "M7 3.500h7l4 4v13H7zM14 3.500v4h4", list: "M5 7h14M5 12h14M5 17h9", clock: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4.500l3 1.500",
-};
-const Icon = ({ n, size = 18 }) => <svg className="ico" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]} /></svg>;
-const IconBtn = ({ n, label, ...rest }) => <button type="button" className="ibtn" aria-label={label} title={label} {...rest}><Icon n={n} /></button>;
-
-/** Kleiner Kreis: Farbe = Status, Füllung = Mastery. */
-const Dot = ({ c, size = 13 }) => {
-  const st = STATUS[statusOf(c)];
-  return <span className="dot" role="img" aria-label={`Status ${st.label}`} title={`${st.label}, Mastery ${num(c.mastery)}`}
-    style={{ width: size, height: size, borderColor: st.color, background: `conic-gradient(${st.color} ${c.mastery * 360}deg, transparent 0)` }} />;
-};
-const Bar = ({ c, value }) => {
-  const v = value ?? c.mastery;
-  return <span className="bar"><i style={{ width: `${v * 100}%`, background: c ? STATUS[statusOf(c)].color : "var(--akzent)" }} /></span>;
-};
-
-/** Fenster mit Fokusfalle, Esc zum Schließen und Rückgabe des Fokus. */
-function Modal({ title, onClose, children, className = "", bare = false }) {
-  const ref = useRef(null);
-  const close = useRef(onClose); close.current = onClose;
-  useEffect(() => {
-    const prev = document.activeElement;
-    const el = ref.current;
-    (el.querySelector("[data-autofocus]") || el.querySelector("input,textarea,button:not(.close)") || el).focus();
-    return () => prev && prev.focus && prev.focus();
-  }, []);
-  const onKey = (e) => {
-    if (e.key === "Escape") { e.stopPropagation(); close.current(); }
-    if (e.key !== "Tab") return;
-    const f = [...ref.current.querySelectorAll("button:not(:disabled),input:not(:disabled),textarea,select,a[href]")];
-    if (!f.length) return;
-    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
-    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-  };
-  return <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-    <div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref} onKeyDown={onKey}>
-      {!bare && <header><h2>{title}</h2><button type="button" className="ibtn close" aria-label="Schließen" onClick={onClose}><Icon n="x" /></button></header>}
-      {children}
-    </div>
-  </div>;
-}
-
-/* Mini-Markdown: Überschriften, Listen, fett, kursiv, Code, [[Wikilinks]] */
-function Inline({ text }) {
-  const { p, openNote, askCreate } = useApp();
-  return text.split(/(\[\[[^\]]+\]\]|`[^`]+`|\*\*[^*]+\*\*|(?:^|(?<=\s))_[^_]+_(?=\s|$|[.,]))/g).map((s, i) => {
-    if (/^\[\[/.test(s)) {
-      const [target, alias] = s.slice(2, -2).split("|");
-      const c = p.concepts[target];
-      return <button type="button" key={i} className={c ? "wl" : "wl offen"} title={c ? `${target} öffnen` : `„${target}“ gibt es noch nicht. Klicken zum Anlegen.`}
-        onClick={() => c ? openNote(target) : askCreate(target)}>{alias || target}</button>;
-    }
-    if (/^`/.test(s)) return <code key={i}>{s.slice(1, -1)}</code>;
-    if (/^\*\*/.test(s)) return <strong key={i}>{s.slice(2, -2)}</strong>;
-    if (/^_[^_]+_$/.test(s)) return <em key={i}>{s.slice(1, -1)}</em>;
-    return s;
-  });
-}
-function Markdown({ body, flash }) {
-  const sections = body.split(/^(?=## )/m).filter((x) => x.trim());
-  return sections.map((sec, k) => {
-    const lines = sec.split("\n");
-    const head = lines[0].startsWith("## ") ? lines.shift().slice(3) : null;
-    const out = []; let list = null;
-    lines.forEach((l) => {
-      if (/^- /.test(l)) { if (!list) out.push(list = { list: [] }); list.list.push(l.slice(2)); }
-      else { list = null; if (l.trim()) out.push({ text: l }); }
-    });
-    const lit = flash && head === "Eigene Erklärung";
-    return <section key={k + (lit ? flash : "")} className={lit ? "flash" : ""}>
-      {head && <h2>{head}</h2>}
-      {out.map((o, i) => o.list ? <ul key={i}>{o.list.map((x, j) => <li key={j}><Inline text={x} /></li>)}</ul> : <p key={i}><Inline text={o.text} /></p>)}
-      {!out.length && <p className="leer">Noch nichts notiert.</p>}
-    </section>;
-  });
-}
-
-/** Liefert für eine Property, ob sie gerade hervorgehoben werden soll. */
-const flashOf = (c, key) => c.flash && Date.now() - c.flash.at < 4000 && c.flash.keys.includes(key) ? c.flash.id : null;
-
-function Properties({ c, compact }) {
-  const { openNote, p } = useApp();
-  const row = (label, keys, value) => {
-    const f = keys.map((k) => flashOf(c, k)).find(Boolean);
-    return <div className={f ? "prop flash" : "prop"} key={label + (f || "")} data-prop={label}><dt>{label}</dt><dd>{value}</dd></div>;
-  };
-  const delta = flashOf(c, "mastery") ? c.flash.delta : 0;
-  const st = STATUS[statusOf(c)];
-  return <dl className={compact ? "props compact" : "props"} aria-label="Properties">
-    {row("Mastery", ["mastery"], <><Bar c={c} /><b className="tn">{num(c.mastery)}</b>{delta !== 0 && <span className={delta > 0 ? "delta" : "delta minus"}>{delta > 0 ? "+" : "−"}{num(Math.abs(delta))}</span>}</>)}
-    {row("Status", ["status"], <><Dot c={c} />{st.label}</>)}
-    {row("Nächste Wiederholung", ["due"], c.due === null ? <span className="muted">noch offen</span> : <>{relDay(c.due)}<span className="muted tn">{fmtDate(c.due)}</span></>)}
-    {row("Zuletzt geübt", ["last_seen"], c.last_seen === null ? <span className="muted">noch nie</span> : <>{relDay(c.last_seen)}<span className="muted tn">{fmtDate(c.last_seen)}</span></>)}
-    {!compact && row("Quelle", ["source"], c.source || <span className="muted">keine</span>)}
-    {!compact && c.tags.length > 0 && row("Tags", ["tags"], c.tags.map((t) => <span className="tag" key={t}>#{t}</span>))}
-    {!compact && c.prereqs.length > 0 && row("Voraussetzungen", [], c.prereqs.map((x) => <button type="button" className="wl" key={x} disabled={!p.concepts[x]} onClick={() => openNote(x)}>{x}</button>))}
-    {!compact && row("Rhythmus (SM-2)", ["ef", "interval", "reps"], <span className="muted tn">Faktor {num(c.ef)} · Abstand {c.interval} {c.interval === 1 ? "Tag" : "Tage"} · {c.reps} in Folge</span>)}
-  </dl>;
 }
 
 /* ───────────────────────── 6 Ansichten ───────────────────────── */
@@ -427,16 +200,6 @@ function NoteView({ id }) {
 }
 
 /* 6.3 Tutor-Chat */
-function Ladder({ chat }) {
-  const on = chat.phase === "leiter";
-  const label = on ? `${RUNGS[chat.stage]}, Versuch ${Math.min(chat.tries + 1, 2)} von 2`
-    : chat.phase === "vorwissen" ? "Erst dein Vorwissen, dann Hilfe" : chat.phase === "fertig" ? "Geschafft" : "Hilfe zurückgenommen, du übernimmst";
-  return <div className={on ? "leiter" : "leiter ruht"}>
-    <ol aria-label="Hilfe-Leiter">{RUNGS.map((r, i) => <li key={r} title={r} className={on && i === chat.stage ? "jetzt" : i <= chat.maxStage && chat.phase !== "vorwissen" ? "war" : ""} aria-current={on && i === chat.stage ? "step" : undefined}><span className="vh">{r}</span></li>)}</ol>
-    <p aria-live="polite">Hilfe-Leiter: <b>{label}</b></p>
-  </div>;
-}
-
 function Chat({ id, embedded, onDone }) {
   const { p, dispatch, open } = useApp();
   const c = p.concepts[id];
@@ -500,23 +263,6 @@ function RightPanel() {
 }
 
 /* 6.4 Graph */
-function layoutGraph(ids, edges) {
-  const pos = {};
-  // Zusammenhängende Gruppen starten nebeneinander, damit sich ihre Kanten nicht kreuzen.
-  const group = {}; let n = 0;
-  ids.forEach((id) => { if (group[id] !== undefined) return; const todo = [id]; while (todo.length) { const x = todo.pop(); if (group[x] !== undefined) continue; group[x] = n; edges.forEach(([a, b]) => { if (a === x) todo.push(b); if (b === x) todo.push(a); }); } n++; });
-  ids.forEach((id, i) => { const a = i * 2.399963, r = 30 + 14 * Math.sqrt(i); pos[id] = { x: (group[id] - (n - 1) / 2) * 300 + Math.cos(a) * r, y: Math.sin(a) * r }; });
-  for (let k = 0; k < 420; k++) {
-    const heat = 1 - k / 420; const f = Object.fromEntries(ids.map((i) => [i, { x: 0, y: 0 }]));
-    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
-      const a = pos[ids[i]], b = pos[ids[j]]; const dx = a.x - b.x || 0.1, dy = a.y - b.y || 0.1; const d2 = dx * dx + dy * dy + 40; const F = 9000 / d2, d = Math.sqrt(d2);
-      f[ids[i]].x += dx / d * F; f[ids[i]].y += dy / d * F; f[ids[j]].x -= dx / d * F; f[ids[j]].y -= dy / d * F;
-    }
-    edges.forEach(([u, v]) => { const a = pos[u], b = pos[v]; const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, F = (d - 120) * 0.06; f[u].x += dx / d * F; f[u].y += dy / d * F; f[v].x -= dx / d * F; f[v].y -= dy / d * F; });
-    ids.forEach((i) => { pos[i].x += clamp(f[i].x - pos[i].x * 0.018, -18, 18) * (0.3 + heat); pos[i].y += clamp(f[i].y - pos[i].y * 0.026, -18, 18) * (0.3 + heat); });
-  }
-  return pos;
-}
 function GraphView() {
   const { p, openNote, askCreate } = useApp();
   const [offen, setOffen] = useState(true);
@@ -573,19 +319,6 @@ function GraphView() {
 }
 
 /* 6.5 Themen-Übersicht und Lernstand */
-function learningPath(cs) {
-  const ids = new Set(cs.map((c) => c.id)); const done = new Set(); const out = []; let rest = [...cs];
-  while (rest.length) {
-    const next = rest.filter((c) => c.prereqs.every((x) => !ids.has(x) || done.has(x)));
-    const take = next.length ? next : [rest[0]];
-    take.forEach((c) => { out.push(c); done.add(c.id); });
-    rest = rest.filter((c) => !done.has(c.id));
-  }
-  return out;
-}
-const avg = (cs) => cs.length ? cs.reduce((a, c) => a + c.mastery, 0) / cs.length : 0;
-const isSafe = (c) => ["sicher", "gemeistert"].includes(statusOf(c));
-
 function TopicView({ path }) {
   const { p, openNote, open, startSession, setDialog } = useApp();
   const cs = Object.values(p.concepts).filter((c) => inFolder(c, path));
@@ -609,7 +342,6 @@ function TopicView({ path }) {
 const { Quiz, TestView, CardsView } = uebungen({ useApp, Bar, Dot, Icon, relDay, num });
 
 /* 6.7 Lerneinheit */
-const STEPS = ["Rückblick", "Aufwärmen", "Vorwissen", "Lücken schließen", "Quiz und Erklären", "Abschluss"];
 function Session({ target, tabId }) {
   const { p, dispatch, due, openNote, close } = useApp();
   const [id] = useState(target);
@@ -649,13 +381,12 @@ function Session({ target, tabId }) {
 }
 
 /* 6.8 Lernplan */
-const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 function PlanView({ preset }) {
   const { p, dispatch, open, planGo: go, setDialog } = useApp();
   const plans = p.plans || {};
   const ev = preset?.startsWith("neu:") ? (p.events || []).find((e) => e.id === preset.slice(4)) : null;
   const [cur, setCur] = useState(ev ? Object.values(plans).find((x) => x.eventId === ev.id)?.id : plans[preset] ? preset : Object.values(plans).find((x) => !preset || x.path === preset)?.id);
-  const plan = plans[cur];
+  const plan = plans[planId(cur)];
   const topics = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder))];
   const [edit, setEdit] = useState(!plan);
   const blank = { path: topics[0] || "", cids: [], eventId: null, end: 13, minutes: p.minutes, days: [true, true, true, true, true, false, true] };
@@ -663,7 +394,7 @@ function PlanView({ preset }) {
   if (!topics.length) return <Empty />;
   const nameOf = (x) => (p.events || []).find((e) => e.id === x.eventId)?.title || topicOf(x.path);
   const save = (x) => dispatch({ type: "patchProfile", patch: { plans: { ...plans, [x.id]: x } } });
-  if (edit) return <div className="blatt plan"><h1>Lernplan erstellen</h1><form onSubmit={(e) => { e.preventDefault(); const x = makePlan(p, f); save(x); setCur(x.id); setEdit(false); }}>
+  if (edit) return <div className="blatt plan"><h1>Lernplan erstellen</h1><form onSubmit={(e) => { e.preventDefault(); const x = requestPlan(f, f.eventId ? Object.values(plans).find((y) => y.eventId === f.eventId) : undefined); save(x); setCur(x.id); setEdit(false); }}>
     <label>Thema<select value={f.path} onChange={(e) => setF({ ...f, path: e.target.value, cids: [] })}>{[...new Set([f.path, ...topics])].map((t) => <option key={t} value={t}>{t.replace(/\//g, " / ")}</option>)}</select></label>
     {f.cids.length > 0 && <p>Nur diese Konzepte: {f.cids.join(", ")}. <button type="button" className="wl" onClick={() => setF({ ...f, cids: [] })}>Ganzes Thema nehmen</button></p>}
     <label>Ziel oder Prüfung am<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(f.end)} onChange={(e) => e.target.value && setF({ ...f, end: clamp(dayOffset(e.target.value), 1, 120) })} /></label>
@@ -676,6 +407,7 @@ function PlanView({ preset }) {
   const others = Object.keys(plans);
   return <div className="blatt plan">{others.length > 1 && <div className="wahl" role="group" aria-label="Lernpläne">{others.map((k) => <button type="button" key={k} aria-pressed={k === cur} onClick={() => setCur(k)}>{nameOf(plans[k])}</button>)}</div>}
     <p className="pfad">Lernplan bis {fmtDate(plan.end)}</p><h1>{nameOf(plan)}</h1>
+    {plan.pending && <p role="status">Der Plan wird berechnet.</p>}
     {plan.items.length > 0 && <div className="qkopf"><span>{done} von {plan.items.length} Schritten erledigt</span><Bar value={done / plan.items.length} /></div>}
     {plan.missing > 0 && <p className="warnung">{plan.missing === 1 ? "Ein Schritt passt" : `${plan.missing} Schritte passen`} nicht mehr vor das Ziel. Plane mehr Minuten, mehr Lerntage oder ein späteres Datum ein.</p>}
     {Object.entries(by).map(([d, xs]) => <section key={d} className={+d === 0 ? "heute" : ""}><h2>{+d === 0 ? "Heute" : `${DAYS[weekday(+d)]}, ${fmtDate(+d).slice(0, 6)}`}<span>{xs.reduce((a, x) => a + x.min, 0)} Min.</span></h2>
@@ -689,7 +421,6 @@ const EVENT_KIND = {
   schularbeit: { label: "Schularbeit", color: "var(--rot)", exam: true }, test: { label: "Test", color: "var(--unsicher)", exam: true },
   hausuebung: { label: "Hausübung", color: "var(--sicher)" }, sonstiges: { label: "Sonstiges", color: "var(--neu)" },
 };
-const isoDay = (o) => { const d = dayDate(o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const dayOffset = (s) => { const [y, m, d] = s.split("-").map(Number); return Math.round((new Date(y, m - 1, d, 12) - dayDate(0)) / 864e5); };
 const nextExam = (p) => (p.events || []).filter((e) => EVENT_KIND[e.kind].exam && !e.done && e.day >= 0).sort((a, b) => a.day - b.day)[0];
 
@@ -752,25 +483,6 @@ function Empty() {
 
 /* ───────────────────────── 7 Dialoge ───────────────────────── */
 
-/** Vorschlagsliste: umbenennen, abwählen, Ordner festlegen. Genutzt von Import und Neues Thema. */
-function Proposals({ items, setItems, folder, setFolder }) {
-  const { p } = useApp();
-  return <><label>Ordner<input value={folder} onChange={(e) => setFolder(e.target.value)} /></label>
-    <ul className="vorschlaege">{items.map((x, i) => {
-      const dup = x.on && (p.concepts[x.name.trim()] || items.some((y, k) => k < i && y.on && y.name.trim() === x.name.trim()));
-      return <li key={x.id} className={x.on ? "" : "aus"}><input type="checkbox" checked={x.on} aria-label={`${x.name} übernehmen`} onChange={(e) => setItems(items.map((y) => y.id === x.id ? { ...y, on: e.target.checked } : y))} />
-        <input value={x.name} aria-label="Name des Konzepts" maxLength={200} disabled={!x.on} onChange={(e) => setItems(items.map((y) => y.id === x.id ? { ...y, name: e.target.value } : y))} /><span className="muted">{dup ? "gibt es schon" : x.unsure ? "unsicher gelesen" : ".md"}</span>{(x.note || x.unsure) && <small>{x.note?.length > 180 ? x.note.slice(0, 180) + "…" : x.note}{x.unsure && ` Bitte prüfen: ${x.unsure}`}</small>}</li>;
-    })}</ul></>;
-}
-const validItems = (items, p) => items.filter((x, i) => x.on && x.name.trim() && !p.concepts[x.name.trim()] && !items.some((y, k) => k < i && y.on && y.name.trim() === x.name.trim()));
-const cleanFolder = (f) => f.split("/").map((x) => x.trim()).filter(Boolean).join("/") || "Eingang";
-
-function Created({ ids, folder, onClose }) {
-  const { startSession, openNote } = useApp();
-  return <><p>{ids.length === 1 ? "1 Konzept liegt" : `${ids.length} Konzepte liegen`} jetzt in „{folder}“. Gleich damit lernen?</p>
-    <div className="aktionen"><button type="button" className="btn" data-autofocus onClick={() => { onClose(); startSession(ids[0]); }}>Ja, mit {ids[0]} beginnen</button><button type="button" className="btn still" onClick={() => { onClose(); openNote(ids[0]); }}>Später, nur ansehen</button></div></>;
-}
-
 /** Material lesen: Fotos oder Text. Der Server liest, die Vorschläge lassen sich vor dem Anlegen ändern. */
 function ImportDialog({ onClose }) {
   const { p, dispatch, store } = useApp();
@@ -816,86 +528,6 @@ function ImportDialog({ onClose }) {
   </Modal>;
 }
 
-function TopicDialog({ onClose }) {
-  const { p, dispatch } = useApp();
-  const tops = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder.split("/")[0]))];
-  const [thema, setThema] = useState("");
-  const [fach, setFach] = useState("");
-  const [ziel, setZiel] = useState("");
-  const [items, setItems] = useState(null);
-  const [folder, setFolder] = useState("");
-  const [made, setMade] = useState(null);
-  const plan = (e) => { e.preventDefault(); if (!thema.trim()) return; const t = thema.trim();
-    setFolder(cleanFolder(`${fach}/${t}`)); setItems([`${t}: Überblick`, `${t}: Grundbegriffe`, `${t}: Erstes Beispiel`, `${t}: Selbst anwenden`].map((name) => ({ id: uid(), name, on: true }))); };
-  const ok = items ? validItems(items, p) : [];
-  const create = () => { const f = cleanFolder(folder); const names = ok.map((x) => x.name.trim());
-    dispatch({ type: "addConcepts", items: names.map((n, i) => newConcept(n, f, ziel ? `Ziel: ${ziel}` : "Eigenes Thema", { prereqs: i ? [names[i - 1]] : [] })) }); setFolder(f); setMade(names); };
-  return <Modal title="Neues Thema planen" onClose={onClose}>
-    {made ? <Created ids={made} folder={folder} onClose={onClose} /> : !items ? <form onSubmit={plan}>
-      <label>Was möchtest du lernen?<input data-autofocus value={thema} placeholder="Italienisch" onChange={(e) => setThema(e.target.value)} /></label>
-      <label>Fach oder Bereich<input list="faecher" value={fach} placeholder="Sprachen" onChange={(e) => setFach(e.target.value)} /><datalist id="faecher">{tops.map((t) => <option key={t} value={t} />)}</datalist></label>
-      <label>Was willst du danach können?<input value={ziel} placeholder="Im Urlaub Essen bestellen" onChange={(e) => setZiel(e.target.value)} /></label>
-      <div className="aktionen"><button type="submit" className="btn" disabled={!thema.trim()}>Lernpfad vorschlagen</button></div></form>
-      : <><p>Ein kleiner Lernpfad für den Anfang. Jeder Schritt baut auf dem vorigen auf.</p><Proposals {...{ items, setItems, folder, setFolder }} />
-        <div className="aktionen"><button type="button" className="btn" data-autofocus disabled={!ok.length} onClick={create}>Thema anlegen</button><button type="button" className="btn still" onClick={() => setItems(null)}>Zurück</button></div></>}
-  </Modal>;
-}
-
-function CreateDialog({ name, onClose }) {
-  const { p, dispatch, openNote } = useApp();
-  const from = Object.values(p.concepts).find((c) => linksOf(c).includes(name));
-  const folder = from && from.type !== "journal" ? from.folder : "Eingang";
-  return <Modal title={`„${name}“ anlegen?`} onClose={onClose}><p>Dieses Konzept ist verlinkt, hat aber noch keine Notiz. Sie kommt in den Ordner „{folder}“.</p>
-    <div className="aktionen"><button type="button" className="btn" data-autofocus onClick={() => { dispatch({ type: "addConcepts", items: [newConcept(name, folder, "Aus einem Link angelegt")] }); onClose(); openNote(name); }}>Notiz anlegen</button><button type="button" className="btn still" onClick={onClose}>Abbrechen</button></div></Modal>;
-}
-
-function Onboarding({ fresh, onClose }) {
-  const { p, dispatch } = useApp();
-  const [i, setI] = useState(0);
-  const [f, setF] = useState(fresh ? { name: "", age: "", level: "mittel", goal: "", minutes: 15 } : { name: p.name, age: p.age, level: p.level, goal: p.goal, minutes: p.minutes });
-  const set = (x) => setF({ ...f, ...x });
-  const AGES = [["unter 10", "einfach"], ["10 bis 13", "einfach"], ["14 bis 17", "mittel"], ["18 oder älter", "fach"]];
-  const PREVIEW = {
-    einfach: "Pflanzen geben Sauerstoff ab. Woher könnte er kommen?",
-    mittel: "Bei der Lichtreaktion entsteht Sauerstoff. Aus welchem Stoff stammt er, und woran machst du das fest?",
-    fach: "Bei der Lichtreaktion wird Sauerstoff frei. Aus welchem Ausgangsstoff stammt er, und welche Rolle spielen dabei die Elektronen?",
-  };
-  const ready = [f.name.trim() && f.age, f.goal.trim(), true][i];
-  const done = () => {
-    if (fresh) dispatch({ type: "addProfile", profile: makeProfile({ ...f, name: f.name.trim(), id: uid() }) });
-    else dispatch({ type: "patchProfile", patch: { ...f, name: f.name.trim() } });
-    onClose();
-  };
-  return <Modal title={["Schön, dass du da bist", "Wofür lernst du?", "Wie viel Zeit hast du am Tag?"][i]} onClose={onClose} className="onb">
-    <form onSubmit={(e) => { e.preventDefault(); if (!ready) return; if (i < 2) setI(i + 1); else done(); }}>
-      {i === 0 && <><label>Wie heißt du?<input data-autofocus value={f.name} onChange={(e) => set({ name: e.target.value })} /></label>
-        <p className="feld">Wie alt bist du?</p><div className="wahl" role="group" aria-label="Alter">{AGES.map(([a, l]) => <button type="button" key={a} aria-pressed={f.age === a} onClick={() => set({ age: a, level: l })}>{a}</button>)}</div>
-        <p className="feld">Sprache des Tutors</p><div className="wahl" role="group" aria-label="Niveau">{Object.entries(LEVELS).map(([k, v]) => <button type="button" key={k} aria-pressed={f.level === k} onClick={() => set({ level: k })}>{v}</button>)}</div>
-        <div className="msg t"><span className="stufe">So würde der Tutor fragen</span><p>{PREVIEW[f.level]}</p></div></>}
-      {i === 1 && <><label>Dein Ziel<input value={f.goal} placeholder="Die nächste Bio-Arbeit verstehen" onChange={(e) => set({ goal: e.target.value })} /></label><div className="wahl" role="group" aria-label="Vorschläge">{["In der Schule sicherer werden", "Im Beruf weiterkommen", "Aus Neugier"].map((g) => <button type="button" key={g} aria-pressed={f.goal === g} onClick={() => set({ goal: g })}>{g}</button>)}</div></>}
-      {i === 2 && <><div className="wahl gross" role="group" aria-label="Minuten am Tag">{[10, 15, 30, 45].map((m) => <button type="button" key={m} aria-pressed={f.minutes === m} onClick={() => set({ minutes: m })}>{m} Min.</button>)}</div><p>Lieber kurz und regelmäßig. Du kannst das jederzeit ändern.</p></>}
-      <div className="aktionen"><button type="submit" className="btn" disabled={!ready}>{i < 2 ? "Weiter" : fresh ? "Profil anlegen" : "Speichern"}</button>{i > 0 && <button type="button" className="btn still" onClick={() => setI(i - 1)}>Zurück</button>}<span className="muted rechts">Schritt {i + 1} von 3</span></div>
-    </form></Modal>;
-}
-
-function TestDialog({ path, onClose }) {
-  const { p, createTest } = useApp();
-  const topics = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder))];
-  const [f, setF] = useState({ path: path ?? topics[0] ?? "", types: Object.keys(TYPES), n: 8, min: 10, feedback: "ende" });
-  const all = Object.values(p.concepts).filter((c) => inFolder(c, f.path));
-  const count = (k) => all.reduce((n, c) => n + (c.counts?.[k] || 0), 0);
-  const total = Object.keys(TYPES).reduce((n, k) => n + count(k), 0), avail = f.types.reduce((n, k) => n + count(k), 0); const n = Math.min(f.n, avail);
-  const seg = (label, key, opts) => <div><p className="feld">{label}</p><div className="wahl" role="group" aria-label={label}>{opts.map(([v, l]) => <button type="button" key={l} aria-pressed={f[key] === v} onClick={() => setF({ ...f, [key]: v })}>{l}</button>)}</div></div>;
-  return <Modal title="Test erstellen" onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); if (!n) return; onClose(); createTest({ ...f, types: f.types.filter(count), n }); }}>
-    <label>Thema<select value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })}>{topics.map((t) => <option key={t} value={t}>{t.replace(/\//g, " / ")}</option>)}{!topics.includes(f.path) && f.path && <option value={f.path}>{f.path.replace(/\//g, " / ")}</option>}<option value="">Alle Themen</option></select></label>
-    <div><p className="feld">Aufgabentypen</p><div className="typen">{Object.entries(TYPES).map(([k, t]) => <label key={k} className="haken"><input type="checkbox" disabled={!count(k)} checked={f.types.includes(k) && count(k) > 0} onChange={(e) => setF({ ...f, types: e.target.checked ? [...f.types, k] : f.types.filter((x) => x !== k) })} />{t.label}<small className="tn">{count(k)}</small></label>)}</div></div>
-    {seg("Anzahl", "n", [[5, "5"], [8, "8"], [12, "12"]])}
-    {seg("Zeit", "min", [[0, "Ohne Limit"], [5, "5 Min."], [10, "10 Min."], [20, "20 Min."]])}
-    {seg("Feedback", "feedback", [["ende", "Am Ende"], ["sofort", "Nach jeder Aufgabe"]])}
-    <p className="hinweis" aria-live="polite">{total === 0 ? (p.ai ? "Zu diesem Thema gibt es noch keine Aufgaben. Öffne ein Konzept und starte das Quiz, dann kannst du welche erstellen lassen." : "Zu diesem Thema gibt es noch keine Aufgaben. Sie entstehen, sobald die KI verbunden ist.") : avail < f.n ? `Mit dieser Auswahl gibt es ${avail} Aufgaben.` : "Schwache Konzepte kommen zuerst dran."}</p>
-    <div className="aktionen"><button type="submit" className="btn" disabled={!n}>{n === 1 ? "Test mit 1 Aufgabe erstellen" : `Test mit ${n} Aufgaben erstellen`}</button></div></form></Modal>;
-}
-
 function EventDialog({ id, day, onClose }) {
   const { p, dispatch, open } = useApp();
   const old = (p.events || []).find((e) => e.id === id);
@@ -915,30 +547,6 @@ function EventDialog({ id, day, onClose }) {
     <label>Notiz<input value={f.note} placeholder="Buch Seite 40 bis 46" onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
     {canPlan && <label className="haken"><input type="checkbox" checked={plan} onChange={(e) => setPlan(e.target.checked)} />Danach einen Lernplan bis zum Tag davor erstellen</label>}
     <div className="aktionen"><button type="submit" className="btn" disabled={!title}>Speichern</button>{old && <button type="button" className="btn still" onClick={() => { dispatch({ type: "delEvent", id: f.id }); onClose(); }}>Löschen</button>}</div></form></Modal>;
-}
-
-function RulesDialog({ onClose }) {
-  const { p, dispatch } = useApp();
-  const [f, setF] = useState({ ...DEFAULT_RULES, ...p.rules });
-  // „gemeistert“ liegt immer mindestens 0,05 über „sicher“.
-  const set = (k, v) => setF((o) => { const n = { ...o, [k]: v };
-    if (k === "safe") n.master = round2(Math.max(n.master, v + 0.05)); if (k === "master") n.safe = round2(Math.min(n.safe, v - 0.05)); return n; });
-  const slider = (k, label, hint, min, max, step, sign = "") => <label className="regler" key={k}><span>{label}<b className="tn">{sign}{k === "newPerDay" ? f[k] : num(f[k])}</b></span>
-    <input id={"regel-" + k} type="range" min={min} max={max} step={step} value={f[k]} aria-valuetext={sign + (k === "newPerDay" ? f[k] : num(f[k]))} onChange={(e) => set(k, round2(+e.target.value))} /><small>{hint}</small></label>;
-  const cs = Object.values(p.concepts).filter((c) => c.type !== "journal" && c.last_seen !== null);
-  const count = { unsicher: 0, sicher: 0, gemeistert: 0 };
-  cs.forEach((c) => { count[c.mastery >= f.master ? "gemeistert" : c.mastery >= f.safe ? "sicher" : "unsicher"]++; });
-  const same = Object.keys(DEFAULT_RULES).every((k) => f[k] === DEFAULT_RULES[k]);
-  return <Modal title="Lernregeln einstellen" onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); dispatch({ type: "patchProfile", patch: { rules: f } }); onClose(); }}>
-    <p>Gilt nur für das Profil „{p.name}“.</p>
-    {slider("safe", "Sicher ab", "Ab dieser Mastery zählt ein Konzept als sicher.", 0.2, 0.9, 0.05)}
-    {slider("master", "Gemeistert ab", "Ab hier gilt es als gemeistert.", 0.3, 1, 0.05)}
-    {slider("gain", "Richtige Antwort", "Teilweise richtig zählt die Hälfte.", 0.02, 0.3, 0.01, "+")}
-    {slider("loss", "Falsche Antwort im Quiz", "Im Tutor-Chat kostet ein Fehler nie etwas.", 0, 0.2, 0.01, f.loss ? "−" : "")}
-    {slider("newPerDay", "Neue Aufgaben pro Tag", "So viele noch nie geübte Aufgaben kommen höchstens dazu, wenn du die fälligen wiederholst.", 0, 100, 5)}
-    <p className="hinweis" aria-live="polite">Mit diesen Werten: {count.unsicher} unsicher, {count.sicher} sicher, {count.gemeistert} gemeistert.</p>
-    <div className="aktionen"><button type="submit" className="btn">Speichern</button><button type="button" className="btn still" disabled={same} onClick={() => setF(DEFAULT_RULES)}>Standardwerte</button></div>
-  </form></Modal>;
 }
 
 function Palette({ commands, onClose }) {
