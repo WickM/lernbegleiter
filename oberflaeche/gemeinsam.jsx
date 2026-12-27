@@ -394,3 +394,7 @@ export function RulesDialog({ onClose }) {
     <div className="aktionen"><button type="submit" className="btn">Speichern</button><button type="button" className="btn still" disabled={same} onClick={() => setF(DEFAULT_RULES)}>Standardwerte</button></div>
   </form></Modal>;
 }
+
+/** Lernplan anfordern: Der Server rechnet ihn (learn.ts), die Oberfläche zeigt bis dahin einen Platzhalter.
+ *  Erledigte Schritte bleiben sichtbar. Nach dem Senden lädt die Verbindung die Fassung des Servers. */
+export const requestPlan = (f, old) => ({ eventId: null, cids: [], ...old, ...f, id: old?.id || f.id || uid(), items: (old?.items || []).filter((x) => x.done), missing: 0, pending: true });
