@@ -1,5 +1,5 @@
 name: Lernbegleiter
-version: "0.5.4"
+version: "0.5.5"
 slug: lernbegleiter
 description: Selbst gehostete Lern-App für die Familie (Web, REST, MCP für OpenClaw)
 url: https://github.com/WickM/lernbegleiter
