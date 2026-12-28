@@ -134,8 +134,11 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 12); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 13); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
+  assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 9", alter: "unter 10" })).text).level, "einfach");
+  assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 17", alter: "14 bis 17" })).text).level, "mittel");
+  assert.equal((await use("profil_anlegen", { name: "test 9", alter: "unter 10" })).error, true);
   assert.equal((await use("konzept_anlegen", { profil: "kind 1", titel: "Dunkelreaktion", ordner: "Biologie/Photosynthese", voraussetzungen: ["Lichtreaktion"] })).error, false);
   assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1, status: "aktiv" });
   const e = JSON.parse((await use("termin_eintragen", { profil: "Kind 1", titel: "Bio-Schularbeit", art: "schularbeit", datum: "2027-01-25", ordner: "Biologie" })).text);

@@ -1,4 +1,6 @@
 # Changelog
+## 0.5.4
+- MCP: neues Werkzeug `profil_anlegen` (Name, Altersstufe, optional Niveau, Ziel, Minuten). Das Niveau folgt aus dem Alter wie in der App. `profile_auflisten` zeigt jetzt auch das Alter.
 ## 0.5.3
 - Behoben: Bei `aufgaben_freigeben: true` verschwanden KI- und MCP-Aufgaben still, weil die App Entwürfe nirgends zeigte. Beim Konzept steht jetzt „N neue Aufgaben warten auf Freigabe“ mit Knopf „Freigeben“ (`POST /api/konzepte/:id/entwuerfe/freigeben`).
 - MCP: `aufgaben_hinzufuegen` meldet den Status (`aktiv`/`entwurf`) samt Hinweis, `konzept_lesen` zählt die Entwürfe (`entwuerfe`).
