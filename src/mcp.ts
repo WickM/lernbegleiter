@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import express from "express";
 import { z } from "zod";
 import { bearer, safeEqual } from "./api.ts";
-import { AppError, Input, TaskSchema, type Service } from "./service.ts";
+import { AppError, Input, SCHOOLS, TaskSchema, type Service } from "./service.ts";
 
 /** Werkzeuge für OpenClaw. Absichtlich ohne Löschen und ohne Zugriff auf Antworten im Wortlaut. */
 function build(service: Service) {
@@ -19,10 +19,12 @@ function build(service: Service) {
   const konzepte = z.array(z.string()).default([]).describe("Titel oder Ids. Leer heißt alles aus dem Ordner.");
   const ordner = z.string().default("").describe("Fach oder Fach/Thema, zum Beispiel Biologie/Photosynthese");
 
-  m.registerTool("profile_auflisten", { ...read, description: "Listet die Lernprofile der Familie.", inputSchema: {} }, () => answer(() => service.profiles().map(({ id, name, age, level, minutes }) => ({ id, name, age, level, minutes }))));
+  m.registerTool("profile_auflisten", { ...read, description: "Listet die Lernprofile der Familie.", inputSchema: {} }, () => answer(() => service.profiles().map(({ id, name, age, school, grade, level, minutes }) => ({ id, name, age, schulart: school, schulstufe: grade, level, minutes }))));
   const ALTER = { "unter 10": "einfach", "10 bis 13": "einfach", "14 bis 17": "mittel", "18 oder älter": "fach" } as const;
-  m.registerTool("profil_anlegen", { ...write, description: "Legt ein neues Lernprofil an. Das Niveau folgt aus dem Alter, außer es wird angegeben.", inputSchema: { name: z.string().min(1).max(60), alter: z.enum(["unter 10", "10 bis 13", "14 bis 17", "18 oder älter"]), niveau: z.enum(["einfach", "mittel", "fach"]).optional(), ziel: z.string().max(300).default(""), minuten: z.number().int().min(5).max(240).default(15) } },
-    (x) => answer(() => { if (service.profiles().some((q) => q.name.toLowerCase() === x.name.trim().toLowerCase())) throw new AppError(409, "Dieses Profil gibt es schon."); const { id, name, age, level, minutes } = service.createProfile(Input.profile.parse({ name: x.name.trim(), age: x.alter, level: x.niveau ?? ALTER[x.alter], goal: x.ziel, minutes: x.minuten })); return { id, name, age, level, minutes }; }));
+  m.registerTool("profil_anlegen", { ...write, description: "Legt ein neues Lernprofil an. Das Niveau folgt aus dem Alter, außer es wird angegeben.", inputSchema: { name: z.string().min(1).max(60), alter: z.enum(["unter 10", "10 bis 13", "14 bis 17", "18 oder älter"]), niveau: z.enum(["einfach", "mittel", "fach"]).optional(), schulart: z.enum(SCHOOLS).default("").describe("Volksschule, Mittelschule, AHS, BHS oder andere"), schulstufe: z.number().int().min(0).max(13).default(0).describe("Österreichische Schulstufe 1–13, 0 = unbekannt (AHS 7. Klasse = 11. Schulstufe)"), ziel: z.string().max(300).default(""), minuten: z.number().int().min(5).max(240).default(15) } },
+    (x) => answer(() => { if (service.profiles().some((q) => q.name.toLowerCase() === x.name.trim().toLowerCase())) throw new AppError(409, "Dieses Profil gibt es schon."); const { id, name, age, school, grade, level, minutes } = service.createProfile(Input.profile.parse({ name: x.name.trim(), age: x.alter, school: x.schulart, grade: x.schulstufe, level: x.niveau ?? ALTER[x.alter], goal: x.ziel, minutes: x.minuten })); return { id, name, age, schulart: school, schulstufe: grade, level, minutes }; }));
+  m.registerTool("schulstufe_setzen", { ...write, description: "Setzt Schulart und Schulstufe eines Profils. Nur auf ausdrückliche Angabe von Kind oder Eltern, nie aus dem Alter raten.", inputSchema: { profil, schulart: z.enum(SCHOOLS), schulstufe: z.number().int().min(0).max(13).describe("Österreichische Schulstufe 1–13, 0 = unbekannt") } },
+    (x) => answer(() => { const { id, name, school, grade } = service.updateProfile(pid(x.profil), Input.profilePatch.parse({ school: x.schulart, grade: x.schulstufe })); return { id, name, schulart: school, schulstufe: grade }; }));
   m.registerTool("heute", { ...read, description: "Was heute ansteht: fällige Wiederholungen, Lernplan-Schritte, Termine und die nächste Prüfung.", inputSchema: { profil } }, (x) => answer(() => service.todayView(pid(x.profil))));
   m.registerTool("rangliste", { ...read, description: "Streak-Rangliste der Familie: Lerntage in Folge, Rekord und ob der Wochen-Joker noch frei ist.", inputSchema: {} }, () => answer(() => service.ranking()));
   m.registerTool("lernstand", { ...read, description: "Lernstand eines Profils, wahlweise nur für ein Fach oder Thema.", inputSchema: { profil, ordner } }, (x) => answer(() => service.progress(pid(x.profil), x.ordner)));

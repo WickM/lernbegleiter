@@ -40,6 +40,9 @@ CREATE INDEX reviews_due ON reviews (cid, due);
 CREATE INDEX reviews_first ON reviews (first);
 ALTER TABLE answers ADD COLUMN card TEXT;
 CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+`, `
+ALTER TABLE profiles ADD COLUMN school TEXT NOT NULL DEFAULT '';
+ALTER TABLE profiles ADD COLUMN grade INTEGER NOT NULL DEFAULT 0;
 `];
 
 export function openDb(dir: string) {

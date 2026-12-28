@@ -29,9 +29,12 @@ const days = z.array(z.boolean()).length(7).refine((d) => d.some(Boolean), "Mind
 const types = z.array(z.enum(TYPES as [TaskType, ...TaskType[]])).min(1);
 const RulesSchema = z.object({ safe: z.number().min(0.05).max(0.95), master: z.number().max(1), gain: z.number().min(0.01).max(0.5), loss: z.number().min(0).max(0.5), newPerDay: z.number().int().min(0).max(200).default(DEFAULT_RULES.newPerDay) }).refine((r) => r.master > r.safe, "„gemeistert“ muss über „sicher“ liegen.");
 
+/** Schulart und Schulstufe (1–13, 0 = keine Angabe). Damit findet der Tutor den passenden österreichischen Lehrplan. */
+export const SCHOOLS = ["", "Volksschule", "Mittelschule", "AHS", "BHS", "andere"] as const;
+const school = z.enum(SCHOOLS), grade = z.number().int().min(0).max(13);
 export const Input = {
-  profile: z.object({ id, name, age: z.string().max(40).default(""), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
-  profilePatch: z.object({ name, age: z.string().max(40), level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
+  profile: z.object({ id, name, age: z.string().max(40).default(""), school: school.default(""), grade: grade.default(0), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
+  profilePatch: z.object({ name, age: z.string().max(40), school, grade, level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
   concept: z.object({ id, title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]), type: z.enum(["concept", "journal"]).default("concept"), sourceId: z.uuid().nullable().default(null), pages: z.array(z.number().int().min(0).max(7)).max(8).default([]), generate: z.boolean().default(false) }),
   conceptPatch: z.object({ title: name, path, body: z.string().max(50_000), source: z.string().max(300), tags: z.array(z.string().max(60)).max(20), prereq: ids }).partial(),
   generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES), wish: z.string().max(300).default("") }),
@@ -46,15 +49,18 @@ export const Input = {
 };
 
 type Row = Record<string, any>;
-export type Profile = { id: string; name: string; level: string; goal: string; minutes: number; rules: Rules; age: string; created: string };
+export type Profile = { id: string; name: string; level: string; goal: string; minutes: number; rules: Rules; age: string; school: string; grade: number; created: string };
 export type Concept = Memory & { id: string; profile: string; title: string; path: string; body: string; source: string; tags: string[]; prereq: string[]; type: "concept" | "journal"; sourceId: string | null; pages: number[]; created: string };
 export type Plan = { id: string; eventId: string | null; path: string; cids: string[]; end: string; minutes: number; days: boolean[]; items: Step[]; missing: number };
 
 export type Service = ReturnType<typeof createService>;
 /** Was die KI über die lernende Person wissen muss: Sprachniveau plus Alter. "einfach" heißt für 9 Jahre etwas anderes als für 13. */
-export const niveau = (p: { level: string; age: string }) => {
+export const schulstufe = (p: { school?: string; grade?: number }) => p.grade ? `${p.school ? p.school + ", " : ""}${p.grade}. Schulstufe` : p.school ?? "";
+export const niveau = (p: { level: string; age: string; school?: string; grade?: number }) => {
   const hint: Record<string, string> = { "unter 10": "Grundschulkind, sehr kurze Sätze, Alltagsbeispiele, erst mit einem kleinen Beispiel erklären, dann fragen", "10 bis 13": "Unterstufe, kurze Sätze, Beispiele aus dem Alltag", "14 bis 17": "Oberstufe, Fachbegriffe mit kurzer Erklärung", "18 oder älter": "erwachsen, Fachsprache erlaubt, darf knapp und anspruchsvoll sein" };
-  return p.age ? `${p.level}, Alter ${p.age}${hint[p.age] ? ` (${hint[p.age]})` : ""}` : p.level;
+  const base = p.age ? `${p.level}, Alter ${p.age}${hint[p.age] ? ` (${hint[p.age]})` : ""}` : p.level;
+  const st = schulstufe(p);
+  return st ? `${base}, Österreich ${st} (Stoff und Schwierigkeit am Lehrplan dieser Stufe ausrichten)` : base;
 };
 
 export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; now?: () => Date }) {
@@ -222,12 +228,12 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     profile,
     createProfile(x: z.output<typeof Input.profile>) {
       const id = x.id ?? randomUUID();
-      unique(() => run("INSERT INTO profiles (id, name, age, level, goal, minutes, rules, created) VALUES (?,?,?,?,?,?,?,?)", id, x.name, x.age, x.level, x.goal, x.minutes, JSON.stringify(x.rules), stamp()), "Dieses Profil gibt es schon.");
+      unique(() => run("INSERT INTO profiles (id, name, age, school, grade, level, goal, minutes, rules, created) VALUES (?,?,?,?,?,?,?,?,?,?)", id, x.name, x.age, x.school, x.grade, x.level, x.goal, x.minutes, JSON.stringify(x.rules), stamp()), "Dieses Profil gibt es schon.");
       return profile(id);
     },
     updateProfile(id: string, x: z.output<typeof Input.profilePatch>) {
       const p = { ...profile(id), ...x };
-      unique(() => run("UPDATE profiles SET name = ?, age = ?, level = ?, goal = ?, minutes = ?, rules = ? WHERE id = ?", p.name, p.age, p.level, p.goal, p.minutes, JSON.stringify(p.rules), id), "Dieses Profil gibt es schon.");
+      unique(() => run("UPDATE profiles SET name = ?, age = ?, school = ?, grade = ?, level = ?, goal = ?, minutes = ?, rules = ? WHERE id = ?", p.name, p.age, p.school, p.grade, p.level, p.goal, p.minutes, JSON.stringify(p.rules), id), "Dieses Profil gibt es schon.");
       return p;
     },
     deleteProfile(id: string, confirm: string) {

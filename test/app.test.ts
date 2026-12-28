@@ -134,11 +134,14 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 13); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 14); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 9", alter: "unter 10" })).text).level, "einfach");
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 17", alter: "14 bis 17" })).text).level, "mittel");
   assert.equal((await use("profil_anlegen", { name: "test 9", alter: "unter 10" })).error, true);
+  const ahs = JSON.parse((await use("profil_anlegen", { name: "Test AHS", alter: "14 bis 17", schulart: "AHS", schulstufe: 11 })).text); assert.equal(ahs.schulstufe, 11); assert.equal(ahs.schulart, "AHS");
+  assert.equal(JSON.parse((await use("schulstufe_setzen", { profil: ahs.id, schulart: "AHS", schulstufe: 12 })).text).schulstufe, 12);
+  assert.equal((await use("schulstufe_setzen", { profil: ahs.id, schulart: "AHS", schulstufe: 14 })).error, true);
   assert.equal((await use("konzept_anlegen", { profil: "kind 1", titel: "Dunkelreaktion", ordner: "Biologie/Photosynthese", voraussetzungen: ["Lichtreaktion"] })).error, false);
   assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1, status: "aktiv" });
   const e = JSON.parse((await use("termin_eintragen", { profil: "Kind 1", titel: "Bio-Schularbeit", art: "schularbeit", datum: "2027-01-25", ordner: "Biologie" })).text);
@@ -262,8 +265,8 @@ test("Lange nicht gefragte Aufgaben kommen zuerst", async () => {
 
 test("Datenbank: Stand 0.2.0 wird übernommen, eine neuere Version abgelehnt", () => {
   const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
-  createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
-  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
+  createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; ALTER TABLE profiles DROP COLUMN school; ALTER TABLE profiles DROP COLUMN grade; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
   db = openDb(dir); assert.equal((db.prepare("SELECT name FROM profiles").get() as any).name, "Alt"); assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers_task'").get());
   db.exec("PRAGMA user_version = 999"); db.close(); assert.throws(() => openDb(dir), /neueren Version/);
 });
@@ -332,7 +335,7 @@ test("FSRS: alte Antworten werden beim Update einmal nachgespielt", async () => 
   const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, opts = { tz: "Europe/Vienna", approve: false, ai: null, now: () => clock.now };
   let s = createService(db, opts);
-  const p = s.createProfile({ name: "Alt", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  const p = s.createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
   const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], type: "concept", sourceId: null, pages: [], generate: false } as any);
   s.addTasks(c.id, [{ t: "karte", front: "Risikoklassen?", back: "vier" }], "hand");
   const r = s.startRun(p.id, { mode: "karten", path: "", cids: [c.id], n: 8, due: false } as any);
@@ -357,7 +360,7 @@ test("Tutor überschreibt den FSRS-Termin eines geübten Konzepts nicht", async 
 
 test("Entwürfe: MCP-Aufgaben mit Freigabe sind sichtbar gezählt und lassen sich freigeben", () => {
   const s = createService(openDb(mkdtempSync(join(tmpdir(), "lb-"))), { tz: "Europe/Vienna", approve: true, ai: null });
-  const p = s.createProfile({ name: "Ida", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  const p = s.createProfile({ name: "Ida", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
   const c = s.createConcept(p.id, Input.concept.parse({ title: "T", path: "M" }));
   assert.deepEqual(s.addTasks(c.id, [TaskSchema.parse({ t: "karte", front: "a", back: "b" })], "mcp"), { added: 1, status: "entwurf" });
   assert.equal(s.concept(c.id).entwuerfe, 1); assert.deepEqual(s.concept(c.id).taskCount, {});
@@ -370,5 +373,7 @@ test("Niveau für die KI enthält das Alter", async () => {
   const { niveau } = await import("../src/service.ts");
   assert.equal(niveau({ level: "fach", age: "" }), "fach");
   assert.match(niveau({ level: "einfach", age: "unter 10" }), /^einfach, Alter unter 10 \(Grundschulkind/);
+  assert.match(niveau({ level: "mittel", age: "14 bis 17", school: "AHS", grade: 11 }), /Österreich AHS, 11\. Schulstufe/);
+  assert.doesNotMatch(niveau({ level: "mittel", age: "", school: "AHS", grade: 0 }), /Schulstufe/);
   assert.match(niveau({ level: "fach", age: "18 oder älter" }), /erwachsen/);
 });
