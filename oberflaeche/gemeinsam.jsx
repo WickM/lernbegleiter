@@ -142,6 +142,13 @@ export const Bar = ({ c, value }) => {
 };
 
 /** Fenster mit Fokusfalle, Esc zum Schließen und Rückgabe des Fokus. */
+/** Aufgaben von KI oder MCP, die noch auf Freigabe warten (Einstellung aufgaben_freigeben). */
+export function Entwuerfe({ c }) {
+  const { store } = useApp(), [msg, setMsg] = React.useState("");
+  if (!c.drafts) return msg ? <p className="muted" role="status">{msg}</p> : null;
+  return <p className="muted" role="status">{c.drafts === 1 ? "1 neue Aufgabe wartet" : `${c.drafts} neue Aufgaben warten`} auf Freigabe. <button type="button" className="btn still" onClick={() => store.releaseDrafts(c.id).then((r) => setMsg(`${r.released} freigegeben.`), (e) => setMsg(e.message))}>Freigeben</button></p>;
+}
+
 export function Modal({ title, onClose, children, className = "", bare = false }) {
   const ref = useRef(null);
   const close = useRef(onClose); close.current = onClose;
