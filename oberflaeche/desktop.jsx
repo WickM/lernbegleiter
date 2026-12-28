@@ -8,7 +8,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
 import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
 /* ───────────────────────── 2 Grundlagen ───────────────────────── */
@@ -201,7 +201,7 @@ function NoteView({ id }) {
         <button type="button" className="btn still" onClick={() => open("quiz", "note:" + id)}>Quiz dazu</button>
         <button type="button" className="btn still" onClick={() => open("cards", "note:" + id)}>Karteikarten</button>
       </div>}
-      {c.working && <p className="muted" role="status">Neue Aufgaben dazu entstehen gerade.</p>}
+      {c.working && <p className="muted" role="status">Neue Aufgaben dazu entstehen gerade.</p>}<Entwuerfe c={c} />
       {edit ? <div className="editor">
         {!journal && <div className="felder"><label>Quelle<input value={c.source} onChange={(e) => patch({ source: e.target.value })} /></label>
           <label>Tags, mit Komma getrennt<input defaultValue={c.tags.join(", ")} onBlur={(e) => patch({ tags: e.target.value.split(",").map((x) => x.trim().replace(/^#/, "")).filter(Boolean) })} /></label></div>}

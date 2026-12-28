@@ -13,7 +13,7 @@ import { createApp } from "../src/app.ts";
 import { loadConfig, type Config } from "../src/config.ts";
 import { backup, openDb } from "../src/db.ts";
 import { seed } from "../src/seed.ts";
-import { createService } from "../src/service.ts";
+import { createService, Input, TaskSchema } from "../src/service.ts";
 import { createWorkflows, type Workflows } from "../src/workflows.ts";
 
 const PASSWORD = "familie-test-1", MCP = "m".repeat(32);
@@ -137,7 +137,7 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   const tools = (await c.listTools()).tools; assert.equal(tools.length, 12); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.equal((await use("konzept_anlegen", { profil: "kind 1", titel: "Dunkelreaktion", ordner: "Biologie/Photosynthese", voraussetzungen: ["Lichtreaktion"] })).error, false);
-  assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1 });
+  assert.deepEqual(JSON.parse((await use("aufgaben_hinzufuegen", { profil: "Kind 1", konzept: "Dunkelreaktion", aufgaben: [{ t: "karte", front: "Wo?", back: "Im Stroma" }] })).text), { added: 1, status: "aktiv" });
   const e = JSON.parse((await use("termin_eintragen", { profil: "Kind 1", titel: "Bio-Schularbeit", art: "schularbeit", datum: "2027-01-25", ordner: "Biologie" })).text);
   assert.equal(JSON.parse((await use("lernplan_erstellen", { profil: "Kind 1", termin_id: e.id })).text).end, "2027-01-24");
   assert.equal((await use("heute", { profil: "Niemand" })).error, true);
@@ -350,4 +350,22 @@ test("Tutor überschreibt den FSRS-Termin eines geübten Konzepts nicht", async 
   let c: any; for (let i = 0; i < 12 && c?.phase !== "fertig"; i++) c = (await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: "Antwort " + i })).body;
   assert.equal(c.phase, "fertig");
   assert.equal((await call("GET", `/api/konzepte/${cid}`)).body.due, fsrs);
+});
+
+test("Entwürfe: MCP-Aufgaben mit Freigabe sind sichtbar gezählt und lassen sich freigeben", () => {
+  const s = createService(openDb(mkdtempSync(join(tmpdir(), "lb-"))), { tz: "Europe/Vienna", approve: true, ai: null });
+  const p = s.createProfile({ name: "Ida", age: "", level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
+  const c = s.createConcept(p.id, Input.concept.parse({ title: "T", path: "M" }));
+  assert.deepEqual(s.addTasks(c.id, [TaskSchema.parse({ t: "karte", front: "a", back: "b" })], "mcp"), { added: 1, status: "entwurf" });
+  assert.equal(s.concept(c.id).entwuerfe, 1); assert.deepEqual(s.concept(c.id).taskCount, {});
+  assert.equal(s.snapshot(p.id).concepts[0].drafts, 1);
+  assert.deepEqual(s.releaseDrafts(c.id), { released: 1 });
+  assert.deepEqual(s.concept(c.id).taskCount, { karte: 1 }); assert.equal(s.concept(c.id).entwuerfe, 0);
+});
+
+test("Niveau für die KI enthält das Alter", async () => {
+  const { niveau } = await import("../src/service.ts");
+  assert.equal(niveau({ level: "fach", age: "" }), "fach");
+  assert.match(niveau({ level: "einfach", age: "unter 10" }), /^einfach, Alter unter 10 \(Grundschulkind/);
+  assert.match(niveau({ level: "fach", age: "18 oder älter" }), /erwachsen/);
 });

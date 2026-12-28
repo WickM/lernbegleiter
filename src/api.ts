@@ -78,6 +78,7 @@ export function apiRouter(service: Service, cfg: Config) {
   r.post("/konzepte/:id/aufgaben/erzeugen", (q, s) => { s.status(202).json(service.generate(id(q), Input.generate.parse(q.body ?? {}))); });
   r.get("/auftraege/:id", (q, s) => { s.json(service.job(id(q))); });
   r.post("/aufgaben/:id/melden", (q, s) => { s.json(service.setTaskStatus(id(q), "gemeldet")); });
+  r.post("/konzepte/:id/entwuerfe/freigeben", (q, s) => { s.json(service.releaseDrafts(id(q))); });
   r.post("/aufgaben/:id/freigeben", (q, s) => { s.json(service.setTaskStatus(id(q), "aktiv")); });
   r.delete("/aufgaben/:id", (q, s) => { service.deleteTask(id(q)); s.status(204).end(); });
 

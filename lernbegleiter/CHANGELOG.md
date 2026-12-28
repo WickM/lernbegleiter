@@ -1,4 +1,8 @@
 # Changelog
+## 0.5.3
+- Behoben: Bei `aufgaben_freigeben: true` verschwanden KI- und MCP-Aufgaben still, weil die App Entwürfe nirgends zeigte. Beim Konzept steht jetzt „N neue Aufgaben warten auf Freigabe“ mit Knopf „Freigeben“ (`POST /api/konzepte/:id/entwuerfe/freigeben`).
+- MCP: `aufgaben_hinzufuegen` meldet den Status (`aktiv`/`entwurf`) samt Hinweis, `konzept_lesen` zählt die Entwürfe (`entwuerfe`).
+- Die KI bekommt neben dem Niveau das Alter des Profils („unter 10“ … „18 oder älter“). Für Kinder unter 10 erklärt sie zuerst mit einem Beispiel und fragt dann.
 ## 0.5.2
 - Tabs lassen sich am Computer per Ziehen umsortieren und in die andere Hälfte der geteilten Ansicht verschieben. Wird eine Hälfte leer, schließt sich die Teilung.
 - „Ansicht teilen“ öffnet rechts ein verwandtes Konzept oder eine leere Hälfte, nicht mehr den Graph. Der nächste geöffnete Tab landet dort.
