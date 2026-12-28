@@ -66,13 +66,16 @@ export function uebungen({ useApp, Bar, Dot, Icon, relDay, num }) {
   /** Kurzes Quiz mit Rückmeldung nach jeder Frage. */
   function Quiz({ refId, embedded, onDone, skipEstimate }) {
     const { p, store, openTutor, close } = useApp();
-    const [run, load] = useRun({ mode: "quiz", ref: refId, n: refId === "due" ? 10 : 6 });
+    const [count, setCount] = useState(refId === "due" ? 10 : 6), [run, load] = useRun({ mode: "quiz", ref: refId, n: count });
     const [phase, setPhase] = useState(skipEstimate ? "frage" : "schaetzen"), [est, setEst] = useState(null), [i, setI] = useState(0), [v, setV] = useState(null), [res, setRes] = useState([]), [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
     const again = () => { setPhase(skipEstimate ? "frage" : "schaetzen"); setEst(null); setI(0); setV(null); setRes([]); load(); };
     const title = titleOf(refId), qs = run.tasks || [];
     if (run.status !== "da") return <Nothing {...{ run, title, refId, onDone }} again={again} />;
     const wrap = (x) => <div className={embedded ? "quiz" : "blatt quiz"}>{x}</div>, H = embedded ? "h2" : "h1";
     if (phase === "schaetzen") return wrap(<><H>Quiz: {title}</H>
+      <p>Wie viele Aufgaben?</p>
+      <div className="skala" role="radiogroup" aria-label="Anzahl der Aufgaben">{[6, 10, 15, 20].map((k) => <button type="button" role="radio" aria-checked={count === k} key={k} onClick={() => { if (k === count) return; setCount(k); setEst(null); load(); }}>{k}</button>)}</div>
+      {qs.length < count && <p className="muted">Zu diesem Thema gibt es gerade nur {qs.length === 1 ? "eine Aufgabe" : `${qs.length} Aufgaben`}.</p>}
       <p>{qs.length === 1 ? "Eine Aufgabe." : `${qs.length} Aufgaben.`} Schätz dich zuerst ein: Wie viele beantwortest du sicher?</p>
       <div className="skala" role="radiogroup" aria-label="Selbsteinschätzung">{Array.from({ length: qs.length + 1 }, (_, n) => <button type="button" role="radio" aria-checked={est === n} key={n} onClick={() => setEst(n)}>{n}</button>)}</div>
       <button type="button" className="btn" disabled={est === null} onClick={() => setPhase("frage")}>Quiz beginnen</button></>);
