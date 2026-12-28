@@ -46,7 +46,7 @@ export const concept = (o) => ({
 export const LEVELS = { einfach: "Einfach", mittel: "Mittel", fach: "Fachlich" };
 
 export const makeProfile = (o) => ({
-  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
+  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", school: "", grade: 0, rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
   panes: [{ tabs: [], active: null }], focus: 0, last: null, ...o,
   concepts: Object.fromEntries((o.concepts || []).map((c) => [c.id, c])),
 });
@@ -331,10 +331,12 @@ export function CreateDialog({ name, onClose }) {
     <div className="aktionen"><button type="button" className="btn" data-autofocus onClick={() => { dispatch({ type: "addConcepts", items: [newConcept(name, folder, "Aus einem Link angelegt")] }); onClose(); openNote(name); }}>Notiz anlegen</button><button type="button" className="btn still" onClick={onClose}>Abbrechen</button></div></Modal>;
 }
 
+/** Klasse zur Schulstufe, damit niemand umrechnen muss: AHS 7. Klasse = 11. Schulstufe. */
+const GRADE_HINT = (school, g) => school === "Volksschule" ? (g <= 4 ? ` (${g}. Klasse)` : "") : ["Mittelschule", "AHS"].includes(school) && g >= 5 && g <= (school === "AHS" ? 12 : 8) ? ` (${g - 4}. Klasse)` : school === "BHS" && g >= 9 ? ` (${g - 8}. Jahrgang)` : "";
 export function Onboarding({ fresh, onClose }) {
   const { p, dispatch } = useApp();
   const [i, setI] = useState(0);
-  const [f, setF] = useState(fresh ? { name: "", age: "", level: "mittel", goal: "", minutes: 15 } : { name: p.name, age: p.age, level: p.level, goal: p.goal, minutes: p.minutes });
+  const [f, setF] = useState(fresh ? { name: "", age: "", school: "", grade: 0, level: "mittel", goal: "", minutes: 15 } : { name: p.name, age: p.age, school: p.school ?? "", grade: p.grade ?? 0, level: p.level, goal: p.goal, minutes: p.minutes });
   const set = (x) => setF({ ...f, ...x });
   const AGES = [["unter 10", "einfach"], ["10 bis 13", "einfach"], ["14 bis 17", "mittel"], ["18 oder älter", "fach"]];
   const PREVIEW = {
@@ -352,6 +354,8 @@ export function Onboarding({ fresh, onClose }) {
     <form onSubmit={(e) => { e.preventDefault(); if (!ready) return; if (i < 2) setI(i + 1); else done(); }}>
       {i === 0 && <><label>Wie heißt du?<input data-autofocus value={f.name} onChange={(e) => set({ name: e.target.value })} /></label>
         <p className="feld">Wie alt bist du?</p><div className="wahl" role="group" aria-label="Alter">{AGES.map(([a, l]) => <button type="button" key={a} aria-pressed={f.age === a} onClick={() => set({ age: a, level: l })}>{a}</button>)}</div>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}><label>Schulart<select value={f.school} onChange={(e) => set({ school: e.target.value, grade: e.target.value ? f.grade : 0 })}><option value="">Keine Angabe</option>{["Volksschule", "Mittelschule", "AHS", "BHS", "andere"].map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label>Schulstufe<select value={f.grade} disabled={!f.school} onChange={(e) => set({ grade: Number(e.target.value) })}><option value={0}>Keine Angabe</option>{Array.from({ length: 13 }, (_, k) => k + 1).map((g) => <option key={g} value={g}>{g}. Schulstufe{GRADE_HINT(f.school, g)}</option>)}</select></label></div>
         <p className="feld">Sprache des Tutors</p><div className="wahl" role="group" aria-label="Niveau">{Object.entries(LEVELS).map(([k, v]) => <button type="button" key={k} aria-pressed={f.level === k} onClick={() => set({ level: k })}>{v}</button>)}</div>
         <div className="msg t"><span className="stufe">So würde der Tutor fragen</span><p>{PREVIEW[f.level]}</p></div></>}
       {i === 1 && <><label>Dein Ziel<input value={f.goal} placeholder="Die nächste Bio-Arbeit verstehen" onChange={(e) => set({ goal: e.target.value })} /></label><div className="wahl" role="group" aria-label="Vorschläge">{["In der Schule sicherer werden", "Im Beruf weiterkommen", "Aus Neugier"].map((g) => <button type="button" key={g} aria-pressed={f.goal === g} onClick={() => set({ goal: g })}>{g}</button>)}</div></>}

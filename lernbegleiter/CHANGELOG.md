@@ -1,4 +1,8 @@
 # Changelog
+## 0.5.5
+- Profil: neue Felder **Schulart** (Volksschule, Mittelschule, AHS, BHS, andere) und **Schulstufe** (1–13) im Profil-Dialog. Die Auswahl zeigt die Klasse dazu, etwa „11. Schulstufe (7. Klasse)“ bei AHS.
+- Die KI bekommt Schulart und Schulstufe mit und richtet Stoff und Schwierigkeit am österreichischen Lehrplan dieser Stufe aus. Ohne Angabe bleibt alles wie bisher.
+- MCP: `profil_anlegen` nimmt `schulart` und `schulstufe` an, `profile_auflisten` zeigt sie, neues Werkzeug `schulstufe_setzen` für bestehende Profile.
 ## 0.5.4
 - MCP: neues Werkzeug `profil_anlegen` (Name, Altersstufe, optional Niveau, Ziel, Minuten). Das Niveau folgt aus dem Alter wie in der App. `profile_auflisten` zeigt jetzt auch das Alter.
 ## 0.5.3

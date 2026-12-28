@@ -110,9 +110,9 @@ export function createStore(reducer, start, onError) {
     const p = state.profiles[pid], old = before.profiles[pid];
     switch (a.type) {
       case "profile": return void quietly(a.id);
-      case "addProfile": { const x = a.profile; return enqueue(x.id, () => api("POST", "/profile", pick(x, ["id", "name", "age", "level", "goal", "minutes", "rules"]))); }
+      case "addProfile": { const x = a.profile; return enqueue(x.id, () => api("POST", "/profile", pick(x, ["id", "name", "age", "school", "grade", "level", "goal", "minutes", "rules"]))); }
       case "patchProfile": {
-        const main = pick(a.patch, ["name", "age", "level", "goal", "minutes", "rules"]);
+        const main = pick(a.patch, ["name", "age", "school", "grade", "level", "goal", "minutes", "rules"]);
         if (Object.keys(main).length) enqueue(pid, () => api("PATCH", `/profile/${pid}`, main));
         if (a.patch.plans) sendPlans(p, old, pid);
         if (a.patch.cards) a.patch.cards.filter((k) => !(old.cards || []).some((x) => x.id === k.id)).forEach((k) => enqueue(pid, () => api("POST", `/konzepte/${p.concepts[k.cid].sid}/aufgaben`, { tasks: [{ t: "karte", front: k.front, back: k.back }] })));
