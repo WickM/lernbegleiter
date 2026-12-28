@@ -64,11 +64,24 @@ function reducer(s, a) {
       }
       const cur = p.panes[0].tabs.find((t) => t.id === p.panes[0].active);
       if (!cur) return p;
-      // Rechts öffnet sich ein verwandtes Konzept, sonst der Graph.
+      // Rechts öffnet sich ein verwandtes Konzept, sonst eine leere Hälfte. Dorthin geht der nächste geöffnete Tab, oder man zieht einen hinüber.
       const c = cur.kind === "note" ? p.concepts[cur.ref] : null;
-      const rel = c && linksOf(c).find((x) => p.concepts[x]);
-      const right = rel ? note(rel) : cur.kind === "graph" && p.last ? note(p.last) : { id: "graph:", kind: "graph", ref: "" };
-      return { ...p, panes: [p.panes[0], { tabs: [right], active: right.id }] };
+      const rel = c && linksOf(c).find((x) => p.concepts[x] && x !== cur.ref);
+      const right = rel ? { tabs: [note(rel)], active: note(rel).id } : { tabs: [], active: null };
+      return { ...p, panes: [p.panes[0], right], focus: 1 };
+    });
+    // Tab verschieben: innerhalb der Leiste umsortieren oder in die andere Hälfte ziehen
+    case "moveTab": return withProfile(s, pid, (p) => {
+      const tab = p.panes[a.from]?.tabs.find((t) => t.id === a.id); if (!tab || !p.panes[a.to]) return p;
+      let panes = p.panes.map((pane, i) => {
+        let tabs = pane.tabs.filter((t) => !(t.id === a.id && (i === a.from || i === a.to)));
+        if (i === a.to) { const k = a.before ? tabs.findIndex((t) => t.id === a.before) : -1; tabs = k < 0 ? [...tabs, tab] : [...tabs.slice(0, k), tab, ...tabs.slice(k)]; }
+        const active = i === a.to ? tab.id : (tabs.some((t) => t.id === pane.active) ? pane.active : tabs[0]?.id ?? null);
+        return { tabs, active };
+      });
+      let focus = a.to;
+      if (panes.length > 1 && panes.some((x) => !x.tabs.length)) { panes = panes.filter((x) => x.tabs.length); focus = 0; }
+      return { ...p, panes, focus };
     });
     case "patchConcept": return withProfile(s, pid, (p) => ({ ...p, concepts: { ...p.concepts, [a.id]: applyPatch(p.concepts[a.id], a.patch) } }));
     case "userMsg": return withProfile(s, pid, (p) => {
@@ -580,8 +593,14 @@ function Pane({ index }) {
     if (t) { dispatch({ type: "activate", pane: index, id: t.id }); setTimeout(() => strip.current?.querySelector("[aria-selected=true]")?.focus(), 0); }
   };
   return <section className={p.panes.length > 1 && p.focus === index ? "pane fokus" : "pane"} onPointerDownCapture={() => dispatch({ type: "focusPane", pane: index })}>
-    <div className="tabs" role="tablist" aria-label="Offene Tabs" ref={strip} onKeyDown={onKey}>
-      {pane.tabs.map((t) => <div key={t.id} className={t.id === pane.active ? "tab on" : "tab"} onAuxClick={(e) => e.button === 1 && dispatch({ type: "close", pane: index, id: t.id })}>
+    <div className="tabs" role="tablist" aria-label="Offene Tabs" ref={strip} onKeyDown={onKey}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-lb-tab")) e.preventDefault(); }}
+      onDrop={(e) => { const d = e.dataTransfer.getData("application/x-lb-tab"); if (!d) return; e.preventDefault(); const x = JSON.parse(d); dispatch({ type: "moveTab", from: x.from, id: x.id, to: index }); }}>
+      {pane.tabs.map((t) => <div key={t.id} className={t.id === pane.active ? "tab on" : "tab"} draggable
+        onDragStart={(e) => { e.dataTransfer.setData("application/x-lb-tab", JSON.stringify({ from: index, id: t.id })); e.dataTransfer.effectAllowed = "move"; }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-lb-tab")) { e.preventDefault(); e.stopPropagation(); } }}
+        onDrop={(e) => { const d = e.dataTransfer.getData("application/x-lb-tab"); if (!d) return; e.preventDefault(); e.stopPropagation(); const x = JSON.parse(d); if (x.id !== t.id) dispatch({ type: "moveTab", from: x.from, id: x.id, to: index, before: t.id }); }}
+        onAuxClick={(e) => e.button === 1 && dispatch({ type: "close", pane: index, id: t.id })}>
         <button type="button" role="tab" aria-selected={t.id === pane.active} tabIndex={t.id === pane.active ? 0 : -1} onClick={() => dispatch({ type: "activate", pane: index, id: t.id })}><Icon n={TAB_ICON[t.kind]} size={15} /><span>{tabTitle(t)}</span></button>
         <button type="button" className="zu" aria-label={`${tabTitle(t)} schließen`} onClick={() => dispatch({ type: "close", pane: index, id: t.id })}><Icon n="x" size={14} /></button></div>)}
     </div>
@@ -589,7 +608,8 @@ function Pane({ index }) {
     {pane.tabs.map((t) => <div className="inhalt" role="tabpanel" aria-label={tabTitle(t)} key={p.id + t.id} hidden={t.id !== pane.active}>
       {t.kind === "note" ? <NoteView id={t.ref} /> : t.kind === "graph" ? <GraphView /> : t.kind === "topic" ? <TopicView path={t.ref} /> : t.kind === "session" ? <Session target={t.ref} tabId={t.id} /> : t.kind === "test" ? <TestView id={t.ref} /> : t.kind === "cards" ? <CardsView refId={t.ref} /> : t.kind === "plan" ? <PlanView key={t.ref} preset={t.ref} /> : t.kind === "calendar" ? <CalendarView /> : <Quiz refId={t.ref} />}
     </div>)}
-    {!pane.tabs.length && <div className="inhalt"><Empty /></div>}
+    {!pane.tabs.length && <div className="inhalt" onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-lb-tab")) e.preventDefault(); }}
+      onDrop={(e) => { const d = e.dataTransfer.getData("application/x-lb-tab"); if (!d) return; e.preventDefault(); const x = JSON.parse(d); dispatch({ type: "moveTab", from: x.from, id: x.id, to: index }); }}><Empty /></div>}
   </section>;
 }
 
@@ -908,7 +928,8 @@ const CSS = `
 .lb .palette li{display:flex;align-items:center;gap:11px;padding:8px 12px;border-radius:6px;cursor:pointer}.lb .palette [aria-selected=true]{background:var(--hover);color:var(--stark)}
 
 @media(max-width:1239px){.lb .right{width:340px}}
-@media(max-width:1099px){.lb .left{position:absolute;z-index:31;inset:0 auto 0 0;width:min(300px,86vw);box-shadow:var(--schatten)}.lb .decke.links{display:block;position:absolute;inset:0;z-index:30;background:#0007}.lb .geteilt{flex-direction:column}.lb .pane+.pane{border-left:0;border-top:1px solid var(--linie)}}
+@media(max-width:759px){.lb .geteilt{flex-direction:column}.lb .pane+.pane{border-left:0;border-top:1px solid var(--linie)}}
+@media(max-width:1099px){.lb .left{position:absolute;z-index:31;inset:0 auto 0 0;width:min(300px,86vw);box-shadow:var(--schatten)}.lb .decke.links{display:block;position:absolute;inset:0;z-index:30;background:#0007}}
 @media(max-width:899px){.lb .palbtn kbd,.lb .palbtn span,.lb .tutorbtn span{display:none}.lb .right{width:320px}.lb .blatt{padding-inline:18px}}
 @media(max-width:699px){.lb .tag-z{min-height:58px}.lb .chip{font-size:0;height:7px;padding:0}.lb .mehr{font-size:12px;padding:0}.lb .kalender{padding-inline:12px}.lb .right{position:absolute;z-index:31;inset:0 0 0 auto;width:min(420px,94vw);box-shadow:var(--schatten)}.lb .decke.rechts{display:block;position:absolute;inset:0;z-index:30;background:#0007}.lb .tutorbtn span{display:inline}.lb .prop{grid-template-columns:minmax(0,130px) minmax(0,1fr)}.lb .fuss .rechts{display:none}.lb .fuss span:last-child{margin-left:auto}.lb .lernen span{display:none}.lb .kopf .ibtn[aria-label*=teil]{display:none}}
 @media(max-width:479px){.lb .raten kbd{display:none}.lb .raten{gap:5px}.lb .raten button{font-size:14px}.lb .kopf strong{display:none}.lb .palbtn{margin-left:auto}}
