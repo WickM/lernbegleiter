@@ -51,6 +51,12 @@ export type Concept = Memory & { id: string; profile: string; title: string; pat
 export type Plan = { id: string; eventId: string | null; path: string; cids: string[]; end: string; minutes: number; days: boolean[]; items: Step[]; missing: number };
 
 export type Service = ReturnType<typeof createService>;
+/** Was die KI über die lernende Person wissen muss: Sprachniveau plus Alter. "einfach" heißt für 9 Jahre etwas anderes als für 13. */
+export const niveau = (p: { level: string; age: string }) => {
+  const hint: Record<string, string> = { "unter 10": "Grundschulkind, sehr kurze Sätze, Alltagsbeispiele, erst mit einem kleinen Beispiel erklären, dann fragen", "10 bis 13": "Unterstufe, kurze Sätze, Beispiele aus dem Alltag", "14 bis 17": "Oberstufe, Fachbegriffe mit kurzer Erklärung", "18 oder älter": "erwachsen, Fachsprache erlaubt, darf knapp und anspruchsvoll sein" };
+  return p.age ? `${p.level}, Alter ${p.age}${hint[p.age] ? ` (${hint[p.age]})` : ""}` : p.level;
+};
+
 export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; now?: () => Date }) {
   const clock = () => (o.now?.() ?? new Date());
   const day0 = () => today(o.tz, clock());
@@ -154,7 +160,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     try {
       const r = get("SELECT * FROM sources WHERE id = ?", id)!, p = profile(r.profile);
       const folders = [...new Set(concepts(p.id).filter((c) => c.type !== "journal").map((c) => c.path))];
-      const x = await o.ai!.readSource(all("SELECT data FROM images WHERE source = ? ORDER BY n", id).map((i) => Buffer.from(i.data)), r.text, p.level, folders, r.hint);
+      const x = await o.ai!.readSource(all("SELECT data FROM images WHERE source = ? ORDER BY n", id).map((i) => Buffer.from(i.data)), r.text, niveau(p), folders, r.hint);
       run("UPDATE sources SET status = 'fertig', text = ?, path = ?, proposals = ?, pages = ? WHERE id = ?", x.text, x.path, JSON.stringify(x.proposals.map((y) => ({ ...y, page: y.page - 1 }))), JSON.stringify(x.pages.map((y) => ({ ...y, page: y.page - 1 }))), id);
     } catch (e) { console.warn("Material nicht gelesen:", (e as Error).message); run("UPDATE sources SET status = 'fehler', message = 'Das Lesen hat nicht geklappt. Bitte versuch es gleich noch einmal.' WHERE id = ?", id); }
   };
@@ -178,7 +184,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         try {
           const c = concept(cid), p = profile(c.profile);
           const have = all("SELECT data FROM tasks WHERE cid = ?", cid).map((r) => questionOf(JSON.parse(r.data)));
-          const { xs, origin, note } = o.flows ? await viaWindmill(c, p.level, ts, n, have, wish ?? "") : { xs: await o.ai!.createTasks(c, p.level, ts, n, have, wish), origin: "ki", note: "" };
+          const { xs, origin, note } = o.flows ? await viaWindmill(c, niveau(p), ts, n, have, wish ?? "") : { xs: await o.ai!.createTasks(c, niveau(p), ts, n, have, wish), origin: "ki", note: "" };
           const added = tx(db, () => addTasks(cid, xs, origin, machineStatus));
           run("UPDATE jobs SET status = 'fertig', added = ?, message = ? WHERE id = ?", added, [added < n ? `${n - added} Vorschläge haben die Prüfung nicht bestanden oder waren doppelt.` : "", note].filter(Boolean).join(" "), j.id);
         } catch (e) { run("UPDATE jobs SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), j.id); }
@@ -195,9 +201,10 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const p = profile(pid), cs = concepts(pid), group = <T,>(xs: Row[], f: (r: Row) => T) => { const m = new Map<string, T[]>(); xs.forEach((r) => m.set(r.cid, [...(m.get(r.cid) ?? []), f(r)])); return m; };
       const err = group(all("SELECT e.id, e.cid, e.text, e.day FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ? ORDER BY e.day DESC, e.rowid DESC", pid), ({ id, text, day }) => ({ id, text, day }));
       const count = group(all("SELECT t.cid, t.t, COUNT(*) AS n FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ? AND t.status = 'aktiv' GROUP BY t.cid, t.t", pid), (r) => [r.t, r.n] as const);
+      const drafts = new Map(all("SELECT t.cid, COUNT(*) AS n FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ? AND t.status = 'entwurf' GROUP BY t.cid", pid).map((r) => [r.cid as string, Number(r.n)]));
       const busy = new Set(all("SELECT cid FROM jobs WHERE status = 'wartet'").map((r) => r.cid));
       return { today: day0(), ai: !!o.ai, profile: p, events: service.events(pid), plans: plans(pid),
-        concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), working: busy.has(c.id) })),
+        concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), drafts: drafts.get(c.id) ?? 0, working: busy.has(c.id) })),
         chats: Object.fromEntries(all("SELECT h.cid, h.data FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", pid).map((r) => [r.cid, JSON.parse(r.data) as Chat])),
         assistant: publicMessages(helpOf(pid)), streak: service.streak(pid), streakInfo: service.streakInfo(pid), ranking: service.ranking() };
     },
@@ -239,6 +246,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     concept(id: string) {
       const c = concept(id);
       return { ...view(c, profile(c.profile).rules), taskCount: Object.fromEntries(all("SELECT t, COUNT(*) AS n FROM tasks WHERE cid = ? AND status = 'aktiv' GROUP BY t", id).map((r) => [r.t, r.n])),
+        entwuerfe: Number(get("SELECT COUNT(*) AS n FROM tasks WHERE cid = ? AND status = 'entwurf'", id)!.n),
         errors: errors(id) };
     },
     createConcept(pid: string, x: z.output<typeof Input.concept>) {
@@ -268,7 +276,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch.");
       talking.add(cid);
       try {
-        let a; try { a = await o.ai.tutor(c, p.level, chat, x.text); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         return tx(db, () => {
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
@@ -302,7 +310,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         const world = { heute: `${now}, ${new Date(`${now}T12:00:00Z`).toLocaleDateString("de-AT", { weekday: "long", timeZone: "UTC" })}`, ordner: folders, termine: near.map((e, i) => ({ termin: `t${i + 1}`, titel: e.title, typ: e.kind, tag: e.day, pfad: e.path, erledigt: e.done })),
           plaene: plans(pid).map((q) => ({ pfad: q.path, bis: q.end, offen: q.items.filter((s) => !s.done).length, heute: q.items.filter((s) => !s.done && s.day <= now).length })), faellig: cs.filter((c) => c.due !== null && c.due <= now).map((c) => c.title).slice(0, 40) };
         const talk = old.slice(-12).map((m) => (m.who === "u" ? { mensch: m.text } : { assistent: m.text, ...(m.suggestions?.length ? { vorschlaege: m.suggestions.map((y) => `${y.title} (${y.state})`) } : {}) }));
-        let a; try { a = await o.ai.help(p.level, world, talk, x.text); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.help(niveau(p), world, talk, x.text); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         const { list, dropped } = prepare(a.schritte, { concepts: cs, events, refs });
         const reply = dropped ? `${a.reply}\n\n${list.length ? "Einen Teil davon" : "Das"} konnte ich nicht vorbereiten. Sag es mir bitte noch einmal genauer.` : a.reply;
         return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
@@ -348,7 +356,9 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
 
     /** Vollständige Aufgaben mit Lösung, für die Verwaltung durch Erwachsene. */
     tasks: (cid: string) => { concept(cid); return all("SELECT * FROM tasks WHERE cid = ? ORDER BY created", cid).map((t) => ({ id: t.id, status: t.status, origin: t.origin, data: JSON.parse(t.data) as Task })); },
-    addTasks(cid: string, xs: Task[], origin: "hand" | "mcp") { concept(cid); return { added: tx(db, () => addTasks(cid, xs, origin, origin === "hand" ? "aktiv" : machineStatus)) }; },
+    addTasks(cid: string, xs: Task[], origin: "hand" | "mcp") { concept(cid); const status = origin === "hand" ? "aktiv" : machineStatus; return { added: tx(db, () => addTasks(cid, xs, origin, status)), status }; },
+    /** Gibt alle Entwürfe eines Konzepts frei (Einstellung aufgaben_freigeben). */
+    releaseDrafts(cid: string) { concept(cid); return { released: Number(run("UPDATE tasks SET status = 'aktiv' WHERE cid = ? AND status = 'entwurf'", cid).changes) }; },
     setTaskStatus(id: string, status: "aktiv" | "gemeldet") { task(id); run("UPDATE tasks SET status = ? WHERE id = ?", status, id); return { id, status }; },
     deleteTask(id: string) { task(id); run("DELETE FROM tasks WHERE id = ?", id); },
     generate(cid: string, x: z.output<typeof Input.generate>) {
@@ -390,7 +400,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       if (t.data.t === "karte" && !(RATINGS as readonly unknown[]).includes(x.answer)) throw new AppError(400, `Karten bewertest du mit ${RATINGS.join(", ")}.`);
       let score = gradeTask(t.data, x.answer), by = t.data.t === "karte" ? "selbst" : "regel", comment = "";
       if (t.data.t === "offen" && o.ai && typeof x.answer === "string" && x.answer.trim()) {
-        try { const g = await o.ai.gradeOpen(t.data, x.answer, profile(r.profile).level); score = g.score; comment = g.comment; by = "ki"; }
+        try { const g = await o.ai.gradeOpen(t.data, x.answer, niveau(profile(r.profile))); score = g.score; comment = g.comment; by = "ki"; }
         catch (e) { console.warn("KI-Bewertung nicht möglich, Stichwörter zählen:", (e as Error).message); comment = "Nach Stichwörtern bewertet, die KI war nicht erreichbar."; }
       }
       return tx(db, () => { // während der KI-Bewertung kann dieselbe Antwort noch einmal angekommen sein

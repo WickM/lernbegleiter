@@ -9,7 +9,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createCon
 import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { TYPES, uebungen } from "./uebungen.jsx";
 import { assistent } from "./assistent.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, learningPath, avg, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
 
 /* ───────────────────────── 3 Lernplan und Kalender ───────────────────────── */
 
@@ -599,7 +599,7 @@ function Konzept({ id, teil, setTeil }) {
     {(teil === "notiz" || buch) && <><div className="rolle blatt">
       <p className="pfad">{c.folder.replace(/\//g, " / ")}</p>
       {!buch && <Properties c={c} />}
-      {c.working && <p className="muted" role="status">Neue Aufgaben dazu entstehen gerade.</p>}
+      {c.working && <p className="muted" role="status">Neue Aufgaben dazu entstehen gerade.</p>}<Entwuerfe c={c} />
       {fotos.length > 0 && <div className="fotoleiste">{fotos.map((f, i) => <button type="button" key={f} aria-label="Foto vom Schulstoff ansehen" onClick={() => setDialog({ kind: "foto", src: f, titel: c.source })}><img src={f} alt="" /></button>)}<span className="muted">{fotos.length === 1 ? "Dein Foto" : "Deine Fotos"} zum Nachsehen</span></div>}
       {edit ? <div className="editor"><label>Quelle<input value={c.source} maxLength={300} onChange={(e) => patch({ source: e.target.value })} /></label><label>Notiz, [[Name]] verlinkt ein Konzept<textarea value={c.body} rows={Math.max(12, c.body.split("\n").length + 2)} onChange={(e) => patch({ body: e.target.value })} /></label></div>
         : <Markdown body={c.body} flash={flashOf(c, "body")} />}

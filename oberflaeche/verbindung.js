@@ -41,7 +41,7 @@ function toProfile(x, old) {
   const concepts = Object.fromEntries(x.concepts.map((c) => {
     const n = { id: c.title, sid: c.id, type: c.type, folder: c.path || "Eingang", body: c.body, source: c.source, tags: c.tags, prereqs: names(c.prereq),
       mastery: c.mastery, ef: c.ef, reps: c.reps, interval: c.interval, due: offset(c.due, x.today), last_seen: offset(c.last_seen, x.today),
-      errors: c.errors.map((e) => ({ id: e.id, text: e.text, when: offset(e.day, x.today) })), counts: c.counts, working: c.working,
+      errors: c.errors.map((e) => ({ id: e.id, text: e.text, when: offset(e.day, x.today) })), counts: c.counts, drafts: c.drafts || 0, working: c.working,
       photos: c.sourceId ? c.pages.map((k) => `api/quellen/${c.sourceId}/bilder/${k}`) : [], sourceId: c.sourceId, pages: c.pages, quiz: [], tutor: null };
     // Merkt sich, was sich geändert hat. Die Oberfläche hebt es kurz hervor.
     const o = old?.concepts[c.title]; n.flash = o?.flash;
@@ -176,6 +176,7 @@ export function createStore(reducer, start, onError) {
     async answer(runId, x, v, answerId) { const r = await api("POST", `/durchlaeufe/${runId}/antworten`, { id: answerId, task: x.id, answer: toAnswer(x, v) }); version++; quietly(); return r; },
     async finishRun(runId) { const r = await api("POST", `/durchlaeufe/${runId}/abschliessen`); version++; quietly(); return r; },
     async acceptAnswer(answerId) { const r = await api("POST", `/antworten/${answerId}/richtig`); version++; quietly(); return r; },
+    async releaseDrafts(title) { const p = state.profiles[state.active]; await chain; const r = await api("POST", `/konzepte/${p.concepts[title].sid}/entwuerfe/freigeben`); version++; await refresh(); return r; },
     reportTask: (id) => api("POST", `/aufgaben/${id}/melden`),
     async createTasks(title) { const p = state.profiles[state.active]; await chain; await api("POST", `/konzepte/${p.concepts[title].sid}/aufgaben/erzeugen`, {}); await refresh(); },
 
