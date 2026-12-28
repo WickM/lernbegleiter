@@ -19,7 +19,10 @@ function build(service: Service) {
   const konzepte = z.array(z.string()).default([]).describe("Titel oder Ids. Leer heißt alles aus dem Ordner.");
   const ordner = z.string().default("").describe("Fach oder Fach/Thema, zum Beispiel Biologie/Photosynthese");
 
-  m.registerTool("profile_auflisten", { ...read, description: "Listet die Lernprofile der Familie.", inputSchema: {} }, () => answer(() => service.profiles().map(({ id, name, level, minutes }) => ({ id, name, level, minutes }))));
+  m.registerTool("profile_auflisten", { ...read, description: "Listet die Lernprofile der Familie.", inputSchema: {} }, () => answer(() => service.profiles().map(({ id, name, age, level, minutes }) => ({ id, name, age, level, minutes }))));
+  const ALTER = { "unter 10": "einfach", "10 bis 13": "einfach", "14 bis 17": "mittel", "18 oder älter": "fach" } as const;
+  m.registerTool("profil_anlegen", { ...write, description: "Legt ein neues Lernprofil an. Das Niveau folgt aus dem Alter, außer es wird angegeben.", inputSchema: { name: z.string().min(1).max(60), alter: z.enum(["unter 10", "10 bis 13", "14 bis 17", "18 oder älter"]), niveau: z.enum(["einfach", "mittel", "fach"]).optional(), ziel: z.string().max(300).default(""), minuten: z.number().int().min(5).max(240).default(15) } },
+    (x) => answer(() => { if (service.profiles().some((q) => q.name.toLowerCase() === x.name.trim().toLowerCase())) throw new AppError(409, "Dieses Profil gibt es schon."); const { id, name, age, level, minutes } = service.createProfile(Input.profile.parse({ name: x.name.trim(), age: x.alter, level: x.niveau ?? ALTER[x.alter], goal: x.ziel, minutes: x.minuten })); return { id, name, age, level, minutes }; }));
   m.registerTool("heute", { ...read, description: "Was heute ansteht: fällige Wiederholungen, Lernplan-Schritte, Termine und die nächste Prüfung.", inputSchema: { profil } }, (x) => answer(() => service.todayView(pid(x.profil))));
   m.registerTool("rangliste", { ...read, description: "Streak-Rangliste der Familie: Lerntage in Folge, Rekord und ob der Wochen-Joker noch frei ist.", inputSchema: {} }, () => answer(() => service.ranking()));
   m.registerTool("lernstand", { ...read, description: "Lernstand eines Profils, wahlweise nur für ein Fach oder Thema.", inputSchema: { profil, ordner } }, (x) => answer(() => service.progress(pid(x.profil), x.ordner)));
