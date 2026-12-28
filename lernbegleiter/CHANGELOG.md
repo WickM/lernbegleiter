@@ -1,4 +1,8 @@
 # Changelog
+## 0.5.2
+- Tabs lassen sich am Computer per Ziehen umsortieren und in die andere Hälfte der geteilten Ansicht verschieben. Wird eine Hälfte leer, schließt sich die Teilung.
+- „Ansicht teilen“ öffnet rechts ein verwandtes Konzept oder eine leere Hälfte, nicht mehr den Graph. Der nächste geöffnete Tab landet dort.
+- Die geteilte Ansicht liegt bis 760 px Breite nebeneinander, darunter untereinander (bisher schon ab 1100 px).
 ## 0.5.1
 - Behoben: Nach einem Tutor-Gespräch galt ein schon geübtes Konzept als nicht fällig, obwohl seine Aufgaben laut FSRS fällig waren. Der Tutor setzte den Termin noch nach SM-2.
 - Lernpläne rechnet nur noch der Server. Bisher rechnete die Oberfläche einen eigenen Plan, der nach dem Laden umsprang. Beim Anlegen steht kurz „Der Plan wird berechnet“.
