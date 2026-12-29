@@ -1,4 +1,15 @@
 # Changelog
+## 0.6.0
+Lernen steht im Mittelpunkt, Quiz und Test treten zurück.
+- **Neues Thema lernen:** Thema, Ziel und Vorwissen angeben. Die KI bereitet es als Wissensbaum auf: Stamm (Grundidee), Äste (große Teile), Blätter (Einzelheiten). Jeder Vorschlag lässt sich vor dem Anlegen ändern. Ohne KI bleibt der feste Weg in vier Schritten.
+- **Lektion je Konzept:** anknüpfen, Idee, Beispiel, Merksatz. Die KI schreibt sie und prüft sie in einem zweiten Durchlauf. Danach fragt der Tutor nach einem neuen Fall und hilft mit der Hilfe-Leiter.
+- **Verknüpfen:** Nach der eigenen Erklärung fragt der Tutor, woran das erinnert. Die Antwort steht als Verbindung in der Notiz, wenn möglich mit Link.
+- **Lernweg** als Startseite: Er zeigt, was als Nächstes dran ist. Äste und Blätter warten, bis der Stamm „sicher“ ist (Schwelle aus den Lernregeln). Gesperrt ist nichts, und vor einer Prüfung in den nächsten sieben Tagen wartet ihr Stoff nicht.
+- Material importieren: Die KI schlägt Stufe und Voraussetzungen vor. Vorhandene Themen ordnet „Thema ordnen“ in der Themen-Übersicht.
+- Punkte im Tutor: Die gelungene eigene Erklärung zählt doppelt, die Verbindung einfach. Lektion und Gespräch ohne Hilfe ergeben mit den Vorgaben 0,50 und damit „sicher“.
+- Wer im Tutor kein Vorwissen hat, bekommt zuerst eine kurze Erklärung.
+- Lerneinheit: Aufwärmen und Kurzquiz sind freiwillig. Lernpläne ohne Schularbeit oder Test enden ohne Abschlusstest.
+- MCP: neues Werkzeug `stufe_setzen`, `konzept_anlegen` nimmt `stufe` an, `heute` nennt unter `next` den Lernweg.
 ## 0.5.6
 - Quiz: Die Anzahl der Aufgaben ist beim Start wählbar (6, 10, 15, 20). Bisher fest 6, beim Quiz über fällige Aufgaben 10. Gibt es weniger Aufgaben, sagt das Quiz das.
 ## 0.5.5

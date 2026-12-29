@@ -10,6 +10,7 @@ import { openDb } from "../src/db.ts";
 import { seed } from "../src/seed.ts";
 import { createService } from "../src/service.ts";
 
+process.env.TZ = "Europe/Vienna"; // Oberfläche und Server rechnen denselben Tag, auch kurz vor Mitternacht UTC
 const PW = "familie-test-1", real = globalThis.fetch;
 after(() => { globalThis.fetch = real; });
 

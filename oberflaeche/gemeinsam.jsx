@@ -40,18 +40,22 @@ export const LEER = "_Noch leer. Wenn du es dem Tutor erklären kannst, steht de
 
 export const concept = (o) => ({
   type: "concept", mastery: 0, due: null, last_seen: null, source: "", ef: 2.5, interval: 0, reps: 0,
-  tags: [], prereqs: [], errors: [], ...o,
+  tags: [], prereqs: [], errors: [], tier: "", waits: [], ...o,
 });
 
 export const LEVELS = { einfach: "Einfach", mittel: "Mittel", fach: "Fachlich" };
 
 export const makeProfile = (o) => ({
-  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", school: "", grade: 0, rules: DEFAULT_RULES, chats: {}, collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
+  level: "einfach", goal: "", minutes: 15, streak: 0, streakInfo: { current: 0, best: 0, joker: true }, ranking: [], age: "", school: "", grade: 0, rules: DEFAULT_RULES, chats: {}, next: [], collapsed: {}, events: [], plans: {}, tests: {}, unsent: {},
   panes: [{ tabs: [], active: null }], focus: 0, last: null, ...o,
   concepts: Object.fromEntries((o.concepts || []).map((c) => [c.id, c])),
 });
 
-export const PLAN_KIND = { lernen: "Mit dem Tutor lernen", karten: "Karteikarten", quiz: "Quiz", test: "Abschlusstest" };
+/** Wissensbaum: Der Stamm trägt das Thema, Äste sind die großen Teile, Blätter die Einzelheiten. */
+export const TIER = { stamm: { label: "Stamm", many: "Stamm", why: "Die Grundidee. Darauf baut der Rest auf." }, ast: { label: "Ast", many: "Äste", why: "Ein großer Teil des Themas." }, blatt: { label: "Blatt", many: "Blätter", why: "Eine Einzelheit, die das Bild ergänzt." } };
+const tierRank = (c) => (c.tier === "stamm" ? 0 : c.tier === "blatt" ? 2 : 1);
+
+export const PLAN_KIND = { lernen: "Lernen", karten: "Karteikarten", quiz: "Quiz", test: "Abschlusstest" };
 export const weekday = (off) => (dayDate(off).getDay() + 6) % 7;
 export const isoDay = (o) => { const d = dayDate(o); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -59,7 +63,7 @@ export const isoDay = (o) => { const d = dayDate(o); return `${d.getFullYear()}-
 export const applyPatch = (c, patch) => {
   const next = { ...c, ...patch };
   if (patch.mastery !== undefined) next.mastery = round2(clamp(patch.mastery));
-  const keys = ["mastery", "due", "last_seen", "source", "tags", "errors", "body", "ef", "interval", "reps"].filter((k) => next[k] !== c[k]);
+  const keys = ["mastery", "due", "last_seen", "source", "tags", "errors", "body", "tier", "ef", "interval", "reps"].filter((k) => next[k] !== c[k]);
   if (statusOf(next) !== statusOf(c)) keys.push("status");
   if (keys.length) next.flash = { at: Date.now(), id: uid(), keys, delta: round2(next.mastery - c.mastery) };
   return next;
@@ -215,7 +219,7 @@ export function Markdown({ body, flash }) {
 export const flashOf = (c, key) => c.flash && Date.now() - c.flash.at < 4000 && c.flash.keys.includes(key) ? c.flash.id : null;
 
 export function Properties({ c, compact }) {
-  const { openNote, p } = useApp();
+  const { openNote, p, dispatch } = useApp();
   const row = (label, keys, value) => {
     const f = keys.map((k) => flashOf(c, k)).find(Boolean);
     return <div className={f ? "prop flash" : "prop"} key={label + (f || "")} data-prop={label}><dt>{label}</dt><dd>{value}</dd></div>;
@@ -224,6 +228,7 @@ export function Properties({ c, compact }) {
   const st = STATUS[statusOf(c)];
   return <dl className={compact ? "props compact" : "props"} aria-label="Properties">
     {row("Mastery", ["mastery"], <><Bar c={c} /><b className="tn">{num(c.mastery)}</b>{delta !== 0 && <span className={delta > 0 ? "delta" : "delta minus"}>{delta > 0 ? "+" : "−"}{num(Math.abs(delta))}</span>}</>)}
+    {!compact && row("Stufe", ["tier"], <TierSelect value={c.tier} label={`Stufe von ${c.id}`} onChange={(tier) => dispatch({ type: "patchConcept", id: c.id, patch: { tier } })} />)}
     {row("Status", ["status"], <><Dot c={c} />{st.label}</>)}
     {row("Nächste Wiederholung", ["due"], c.due === null ? <span className="muted">noch offen</span> : <>{relDay(c.due)}<span className="muted tn">{fmtDate(c.due)}</span></>)}
     {row("Zuletzt geübt", ["last_seen"], c.last_seen === null ? <span className="muted">noch nie</span> : <>{relDay(c.last_seen)}<span className="muted tn">{fmtDate(c.last_seen)}</span></>)}
@@ -237,7 +242,7 @@ export function Properties({ c, compact }) {
 export function Ladder({ chat }) {
   const on = chat.phase === "leiter";
   const label = on ? `${RUNGS[chat.stage]}, Versuch ${Math.min(chat.tries + 1, 2)} von 2`
-    : chat.phase === "vorwissen" ? "Erst dein Vorwissen, dann Hilfe" : chat.phase === "fertig" ? "Geschafft" : "Hilfe zurückgenommen, du übernimmst";
+    : chat.phase === "vorwissen" ? "Erst dein Vorwissen, dann Hilfe" : chat.phase === "fertig" ? "Geschafft" : chat.phase === "verknuepfen" ? "Jetzt mit Bekanntem verbinden" : "Hilfe zurückgenommen, du übernimmst";
   return <div className={on ? "leiter" : "leiter ruht"}>
     <ol aria-label="Hilfe-Leiter">{RUNGS.map((r, i) => <li key={r} title={r} className={on && i === chat.stage ? "jetzt" : i <= chat.maxStage && chat.phase !== "vorwissen" ? "war" : ""} aria-current={on && i === chat.stage ? "step" : undefined}><span className="vh">{r}</span></li>)}</ol>
     <p aria-live="polite">Hilfe-Leiter: <b>{label}</b></p>
@@ -262,11 +267,13 @@ export function layoutGraph(ids, edges) {
   return pos;
 }
 
+/** Stamm, Äste, Blätter, und Voraussetzungen immer zuerst. */
 export function learningPath(cs) {
-  const ids = new Set(cs.map((c) => c.id)); const done = new Set(); const out = []; let rest = [...cs];
+  const ids = new Set(cs.map((c) => c.id)); const done = new Set(); const out = []; let rest = [...cs].sort((a, b) => tierRank(a) - tierRank(b));
   while (rest.length) {
     const next = rest.filter((c) => c.prereqs.every((x) => !ids.has(x) || done.has(x)));
     const take = next.length ? next : [rest[0]];
+    if (next.length) take.length = 1; // eins nach dem anderen, damit ein freier Ast vor einem Blatt bleibt
     take.forEach((c) => { out.push(c); done.add(c.id); });
     rest = rest.filter((c) => !done.has(c.id));
   }
@@ -275,8 +282,95 @@ export function learningPath(cs) {
 
 export const avg = (cs) => cs.length ? cs.reduce((a, c) => a + c.mastery, 0) / cs.length : 0;
 export const isSafe = (c) => ["sicher", "gemeistert"].includes(statusOf(c));
-export const STEPS = ["Rückblick", "Aufwärmen", "Vorwissen", "Lücken schließen", "Quiz und Erklären", "Abschluss"];
+export const STEPS = ["Rückblick", "Aufwärmen", "Lektion", "Selbst probieren", "Erklären und verknüpfen", "Abschluss"];
 export const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+export const TierSelect = ({ value, onChange, label, disabled }) => <select className="stufenwahl" value={value || ""} aria-label={label} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+  <option value="">Ohne Stufe</option>{Object.entries(TIER).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}</select>;
+
+/** Vorschläge des Servers als bearbeitbare Liste. title bleibt der ursprüngliche Name, damit Voraussetzungen ein Umbenennen überstehen. */
+export const toItems = (r) => r.proposals.map((x) => ({ id: uid(), title: x.title, name: x.title, note: x.note, unsure: x.unsure, page: x.page, tier: x.tier || "", needs: x.needs || [], on: true }));
+/** Worauf ein Vorschlag aufbaut, mit den aktuellen Namen. Abgewählte fallen weg. */
+const needsOf = (x, items, p) => (x.needs || []).map((t) => { const y = items.find((z) => z.title === t); return y ? (y.on ? y.name.trim() : null) : p.concepts[t] ? t : null; }).filter(Boolean);
+export function Needs({ x, items }) { const { p } = useApp(), n = needsOf(x, items, p); return x.on && n.length > 0 ? <small>Baut auf: {n.join(", ")}</small> : null; }
+/** Macht aus den gewählten Vorschlägen Konzepte, in der Reihenfolge zum Lernen. make(x) liefert das Konzept. */
+export const fromItems = (ok, items, p, make) => { const names = new Set([...ok.map((x) => x.name.trim()), ...Object.keys(p.concepts)]);
+  return learningPath(ok.map((x) => ({ ...make(x), tier: x.tier, prereqs: needsOf(x, items, p).filter((n) => names.has(n) && n !== x.name.trim()) }))); };
+
+/** Was als Nächstes dran ist. Der Server rechnet die Reihenfolge, hier zählt nur noch, was es wirklich gibt. */
+export const nextUp = (p, path = "") => p.next.map((t) => p.concepts[t]).filter((c) => c && inFolder(c, path));
+
+/** Der Lernweg: ein Konzept im Mittelpunkt, dann was danach kommt und was noch wartet. */
+export function Lernweg() {
+  const { p, startSession, openTutor, openNote, open, setDialog } = useApp();
+  const cs = Object.values(p.concepts).filter((c) => c.type !== "journal"), list = nextUp(p), [c, ...rest] = list;
+  const waiting = cs.filter((x) => x.waits.length && !list.includes(x)).slice(0, 3);
+  const row = (x, text) => <button type="button" className="zeile" key={x.id} onClick={() => openNote(x.id)}><Dot c={x} /><span className="name">{x.id}<small>{text}</small></span><Icon n="chevron" size={16} /></button>;
+  const kind = (x) => [TIER[x.tier]?.label, topicOf(x.folder)].filter(Boolean).join(" · ");
+  return <>
+    {c ? <section className="lernweg"><small>{c.last_seen === null ? "Als Nächstes lernen" : "Hier geht es weiter"} · {kind(c)}</small><h2>{c.id}</h2>
+      {TIER[c.tier] && <p>{TIER[c.tier].why}</p>}
+      <div className="lwstand"><Dot c={c} /><span>{STATUS[statusOf(c)].label}</span><Bar c={c} /></div>
+      <button type="button" className="btn gross" onClick={() => startSession(c.id)}>Lernen, etwa {p.minutes} Min.</button>
+      <button type="button" className="btn still gross" onClick={() => openTutor(c.id)}>Nur mit dem Tutor sprechen</button></section>
+      : <section className="lernweg"><h2>{cs.length ? "Alles sitzt" : "Was möchtest du lernen?"}</h2><p>{cs.length ? "Wiederhole, was fällig ist, oder nimm dir ein neues Thema vor." : "Nenne ein Thema. Die App bereitet es in Stufen auf und bringt es dir Schritt für Schritt bei."}</p></section>}
+    <button type="button" className={c ? "btn still gross neuesthema" : "btn gross neuesthema"} onClick={() => setDialog({ kind: "topic" })}><Icon n="plus" />Neues Thema lernen</button>
+    {rest.length > 0 && <section><h2>Danach</h2><div className="liste">{rest.slice(0, 3).map((x) => row(x, kind(x)))}</div></section>}
+    {waiting.length > 0 && <section><h2>Kommt später</h2><div className="liste">{waiting.map((x) => row(x, `Zuerst: ${x.waits.join(", ")}`))}</div></section>}
+    {cs.length > 0 && <button type="button" className="wl" onClick={() => open("topic", "")}>Alle Themen ansehen</button>}
+  </>;
+}
+
+/** Lernpfad eines Ordners, nach Stamm, Ästen und Blättern gegliedert. */
+export function Lernpfad({ cs }) {
+  const { openNote } = useApp(), path = learningPath(cs);
+  return ["stamm", "ast", "blatt", ""].map((t) => { const xs = path.filter((c) => (c.tier || "") === t); if (!xs.length) return null;
+    return <div className="pfadstufe" key={t}>{(t || xs.length < path.length) && <h3>{t ? TIER[t].many : "Noch nicht eingeordnet"}</h3>}<ol className="lernpfad">{xs.map((c) => <li key={c.id}><Dot c={c} size={18} /><button type="button" className="zeile" onClick={() => openNote(c.id)}><span className="name">{c.id}<small>{c.waits.length ? `zuerst ${c.waits.join(", ")}` : c.prereqs.length ? `baut auf ${c.prereqs.join(", ")}` : "du kannst direkt anfangen"}</small></span><Bar c={c} /><span className="tn">{num(c.mastery)}</span></button></li>)}</ol></div>; });
+}
+
+/** Stufen eines vorhandenen Themas festlegen, von Hand oder mit einem Vorschlag der KI. */
+export function OrdnenDialog({ path, onClose }) {
+  const { p, store } = useApp();
+  const [rows, setRows] = useState(() => learningPath(Object.values(p.concepts).filter((c) => inFolder(c, path))).map((c) => ({ id: c.id, tier: c.tier, prereqs: c.prereqs })));
+  const [busy, setBusy] = useState(""), [msg, setMsg] = useState("");
+  const act = async (what, f) => { setBusy(what); setMsg(""); try { await f(); } catch (e) { setMsg(e.message); } setBusy(""); };
+  const suggest = () => act("Die KI ordnet das Thema. Das kann eine Minute dauern.", async () => { const r = await store.suggestTree(path); setRows((old) => old.map((x) => r.find((y) => y.id === x.id) || x)); });
+  const save = () => act("Wird gespeichert.", async () => { await store.saveTree(rows.filter((x) => { const c = p.concepts[x.id]; return c && (c.tier !== x.tier || c.prereqs.join("|") !== x.prereqs.join("|")); })); onClose(); });
+  return <Modal title={`„${topicOf(path)}“ ordnen`} onClose={onClose}>
+    <p>Der Stamm ist die Grundidee, Äste sind die großen Teile, Blätter die Einzelheiten. Gelernt wird vom Stamm zu den Blättern.</p>
+    {msg && <p className="warnung" role="alert">{msg}</p>}
+    <ul className="ordnen">{rows.map((x) => <li key={x.id}><span>{x.id}{x.prereqs.length > 0 && <small>Baut auf: {x.prereqs.join(", ")}</small>}</span><TierSelect value={x.tier} label={`Stufe von ${x.id}`} disabled={!!busy} onChange={(tier) => setRows(rows.map((y) => y.id === x.id ? { ...y, tier } : y))} /></li>)}</ul>
+    {busy && <p className="liest" role="status">{busy}<span className="lauf" /></p>}
+    <div className="aktionen"><button type="button" className="btn" disabled={!!busy} onClick={save}>Speichern</button>{p.ai && <button type="button" className="btn still" disabled={!!busy} onClick={suggest}>KI vorschlagen lassen</button>}</div>
+  </Modal>;
+}
+
+const LESSON = [["anknuepfen", "Das kennst du schon"], ["erklaerung", "Die Idee"], ["beispiel", "Ein Beispiel"], ["merksatz", "Zum Merken"]];
+/** Eine kurze Lektion, Abschnitt für Abschnitt. onDone folgt, sobald der Tutor mit der Frage daraus bereit ist. */
+export function Lektion({ id, onDone, onSkip }) {
+  const { p, store } = useApp();
+  const [x, setX] = useState({ status: "wartet" }), [n, setN] = useState(1), [run, setRun] = useState(0), [msg, setMsg] = useState("");
+  const neu = useRef(false), end = useRef(null);
+  useEffect(() => { let on = true, t; setX({ status: "wartet" }); setMsg("");
+    const go = async (fresh) => { try { const r = await store.lesson(id, fresh); if (!on) return; setX(r); if (r.status === "wartet") t = setTimeout(() => go(false), 2000); }
+      catch (e) { if (!on) return; if (e.status === 0) t = setTimeout(() => go(false), 4000); else setX({ status: "fehler", message: e.message }); } };
+    go(neu.current); neu.current = false; return () => { on = false; clearTimeout(t); }; }, [id, run]);
+  useEffect(() => { if (n > 1) end.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [n]);
+  const again = () => { neu.current = x.status === "fertig"; setN(1); setRun(run + 1); };
+  const practice = async () => { setMsg(""); try { await store.practice(id); onDone(); } catch (e) { setMsg(e.message); } };
+  const skip = onSkip && <button type="button" className="btn still" onClick={onSkip}>Ohne Lektion zum Tutor</button>;
+  if (x.status === "wartet") return <div className="blatt lektion"><h1>{id}</h1><p className="liest" role="status">Deine Lektion wird geschrieben und geprüft. Das kann ein, zwei Minuten dauern.<span className="lauf" /></p><div className="aktionen">{skip}</div></div>;
+  if (x.status === "fehler") return <div className="blatt lektion"><h1>{id}</h1><p className="warnung" role="alert">{x.message}</p><div className="aktionen">{p.ai && <button type="button" className="btn" onClick={again}>Noch einmal versuchen</button>}{skip}</div></div>;
+  const l = x.lesson, all = n >= LESSON.length;
+  return <div className="blatt lektion"><h1>{id}</h1>
+    {LESSON.slice(0, n).map(([k, title]) => <section key={k} className={k}><h2>{title}</h2>{l[k].split(/\n\s*\n/).map((s, i) => <p key={i}>{s}</p>)}</section>)}
+    {all && l.unsicher && <p className="warnung">Bitte im Schulbuch nachsehen: {l.unsicher}</p>}
+    {msg && <p className="warnung" role="alert">{msg}</p>}
+    <div className="aktionen" ref={end}>{all ? <button type="button" className="btn" onClick={practice}>Jetzt selbst probieren</button> : <button type="button" className="btn" onClick={() => setN(n + 1)}>Weiter</button>}
+      {all && <button type="button" className="btn still" onClick={again}>Anders erklären</button>}</div>
+    {all && <p className="muted">Die KI hat diese Lektion geschrieben und einmal gegengeprüft. Steht im Schulbuch etwas anderes, gilt das Buch.</p>}
+  </div>;
+}
 
 /** Vorschlagsliste: umbenennen, abwählen, Ordner festlegen. Genutzt von Import und Neues Thema. */
 export function Proposals({ items, setItems, folder, setFolder }) {
@@ -285,7 +379,7 @@ export function Proposals({ items, setItems, folder, setFolder }) {
     <ul className="vorschlaege">{items.map((x, i) => {
       const dup = x.on && (p.concepts[x.name.trim()] || items.some((y, k) => k < i && y.on && y.name.trim() === x.name.trim()));
       return <li key={x.id} className={x.on ? "" : "aus"}><input type="checkbox" checked={x.on} aria-label={`${x.name} übernehmen`} onChange={(e) => setItems(items.map((y) => y.id === x.id ? { ...y, on: e.target.checked } : y))} />
-        <input value={x.name} aria-label="Name des Konzepts" maxLength={200} disabled={!x.on} onChange={(e) => setItems(items.map((y) => y.id === x.id ? { ...y, name: e.target.value } : y))} /><span className="muted">{dup ? "gibt es schon" : x.unsure ? "unsicher gelesen" : ".md"}</span>{(x.note || x.unsure) && <small>{x.note?.length > 180 ? x.note.slice(0, 180) + "…" : x.note}{x.unsure && ` Bitte prüfen: ${x.unsure}`}</small>}</li>;
+        <input value={x.name} aria-label="Name des Konzepts" maxLength={200} disabled={!x.on} onChange={(e) => setItems(items.map((y) => y.id === x.id ? { ...y, name: e.target.value } : y))} /><span className="muted">{dup ? "gibt es schon" : x.unsure ? "unsicher gelesen" : ""}</span><TierSelect value={x.tier} label={`Stufe von ${x.name}`} disabled={!x.on} onChange={(tier) => setItems(items.map((y) => y.id === x.id ? { ...y, tier } : y))} />{(x.note || x.unsure) && <small>{x.note?.length > 180 ? x.note.slice(0, 180) + "…" : x.note}{x.unsure && ` Bitte prüfen: ${x.unsure}`}</small>}<Needs x={x} items={items} /></li>;
     })}</ul></>;
 }
 
@@ -299,26 +393,38 @@ export function Created({ ids, folder, onClose }) {
 }
 
 export function TopicDialog({ onClose }) {
-  const { p, dispatch } = useApp();
+  const { p, dispatch, store } = useApp();
   const tops = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder.split("/")[0]))];
   const [thema, setThema] = useState("");
   const [fach, setFach] = useState("");
-  const [ziel, setZiel] = useState("");
+  const [ziel, setZiel] = useState(""), [vorwissen, setVorwissen] = useState("");
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState(""), [ki, setKi] = useState(false), gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   const [items, setItems] = useState(null);
   const [folder, setFolder] = useState("");
   const [made, setMade] = useState(null);
-  const plan = (e) => { e.preventDefault(); if (!thema.trim()) return; const t = thema.trim();
-    setFolder(cleanFolder(`${fach}/${t}`)); setItems([`${t}: Überblick`, `${t}: Grundbegriffe`, `${t}: Erstes Beispiel`, `${t}: Selbst anwenden`].map((name) => ({ id: uid(), name, on: true }))); };
+  const plan = async (e) => { e.preventDefault(); if (!thema.trim() || busy) return;
+    if (!p.ai) return simple();
+    setBusy(true); setMsg("");
+    try { const r = await store.planTopic({ thema: thema.trim(), fach: fach.trim(), ziel: ziel.trim(), vorwissen: vorwissen.trim() }); if (gone.current) return; setKi(true); setItems(toItems(r)); setFolder(r.path || cleanFolder(`${fach}/${thema.trim()}`)); }
+    catch (x) { if (!gone.current) setMsg(x.message); }
+    if (!gone.current) setBusy(false); };
+  /** Ohne KI: ein fester Weg in vier Schritten. */
+  const simple = () => { const t = thema.trim(), names = [`${t}: Überblick`, `${t}: Grundbegriffe`, `${t}: Erstes Beispiel`, `${t}: Selbst anwenden`]; setKi(false);
+    setFolder(cleanFolder(`${fach}/${t}`)); setItems(toItems({ proposals: names.map((title, i) => ({ title, note: "", tier: ["stamm", "ast", "blatt", "blatt"][i], needs: i ? [names[i - 1]] : [] })) })); };
   const ok = items ? validItems(items, p) : [];
-  const create = () => { const f = cleanFolder(folder); const names = ok.map((x) => x.name.trim());
-    dispatch({ type: "addConcepts", items: names.map((n, i) => newConcept(n, f, ziel ? `Ziel: ${ziel}` : "Eigenes Thema", { prereqs: i ? [names[i - 1]] : [] })) }); setFolder(f); setMade(names); };
-  return <Modal title="Neues Thema planen" onClose={onClose}>
-    {made ? <Created ids={made} folder={folder} onClose={onClose} /> : !items ? <form onSubmit={plan}>
-      <label>Was möchtest du lernen?<input data-autofocus value={thema} placeholder="Italienisch" onChange={(e) => setThema(e.target.value)} /></label>
-      <label>Fach oder Bereich<input list="faecher" value={fach} placeholder="Sprachen" onChange={(e) => setFach(e.target.value)} /><datalist id="faecher">{tops.map((t) => <option key={t} value={t} />)}</datalist></label>
-      <label>Was willst du danach können?<input value={ziel} placeholder="Im Urlaub Essen bestellen" onChange={(e) => setZiel(e.target.value)} /></label>
-      <div className="aktionen"><button type="submit" className="btn" disabled={!thema.trim()}>Lernpfad vorschlagen</button></div></form>
-      : <><p>Ein kleiner Lernpfad für den Anfang. Jeder Schritt baut auf dem vorigen auf.</p><Proposals {...{ items, setItems, folder, setFolder }} />
+  const create = () => { const f = cleanFolder(folder), src = (ki ? "Von der KI aufbereitet" : "Eigenes Thema") + (ziel ? `, Ziel: ${ziel}` : "");
+    const cs = fromItems(ok, items, p, (x) => { const c = newConcept(x.name.trim(), f, src.slice(0, 300)); return x.note ? { ...c, body: `${c.body}\n## Worum es geht\n${x.note}\n` } : c; });
+    dispatch({ type: "addConcepts", items: cs }); setFolder(f); setMade(cs.map((c) => c.id)); };
+  return <Modal title="Neues Thema lernen" onClose={onClose}>
+    {made ? <Created ids={made} folder={folder} onClose={onClose} /> : busy ? <p className="liest" role="status">Die KI bereitet „{thema.trim()}“ in Stufen auf. Das kann eine Minute dauern.<span className="lauf" /></p> : !items ? <form onSubmit={plan}>
+      {msg && <p className="warnung" role="alert">{msg}</p>}
+      <label>Was möchtest du lernen?<input data-autofocus value={thema} maxLength={200} placeholder="Photosynthese" onChange={(e) => setThema(e.target.value)} /></label>
+      <label>Fach oder Bereich<input list="faecher" value={fach} maxLength={120} placeholder="Biologie" onChange={(e) => setFach(e.target.value)} /><datalist id="faecher">{tops.map((t) => <option key={t} value={t} />)}</datalist></label>
+      <label>Was willst du danach können?<input value={ziel} maxLength={300} placeholder="Erklären, wie Pflanzen Energie gewinnen" onChange={(e) => setZiel(e.target.value)} /></label>
+      {p.ai && <label>Was weißt du schon? (freiwillig)<textarea rows={2} value={vorwissen} maxLength={1000} placeholder="Pflanzen brauchen Licht und Wasser" onChange={(e) => setVorwissen(e.target.value)} /></label>}
+      <div className="aktionen"><button type="submit" className="btn" disabled={!thema.trim()}>{p.ai ? "Thema aufbereiten" : "Lernpfad vorschlagen"}</button>{msg && <button type="button" className="btn still" disabled={!thema.trim()} onClick={simple}>Ohne KI beginnen</button>}</div></form>
+      : <><p>{ki ? "So würde ich das Thema aufbauen: zuerst der Stamm, dann die Äste, dann die Blätter. Du kannst alles ändern." : "Ein kleiner Lernpfad für den Anfang. Jeder Schritt baut auf dem vorigen auf."}</p><Proposals {...{ items, setItems, folder, setFolder }} />
         <div className="aktionen"><button type="button" className="btn" data-autofocus disabled={!ok.length} onClick={create}>Thema anlegen</button><button type="button" className="btn still" onClick={() => setItems(null)}>Zurück</button></div></>}
   </Modal>;
 }

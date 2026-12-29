@@ -8,3 +8,13 @@ html,body{margin:0;height:100%;background:#1e1e1e;color:#dcdcdc;font:16px/1.5 "I
 .start :focus-visible{outline:2px solid #a68af9;outline-offset:1px}
 .meldung{position:fixed;z-index:100;left:50%;bottom:calc(44px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(480px,calc(100vw - 32px));box-sizing:border-box;background:#f2f2f2;color:#1e1e1e;border-radius:8px;padding:10px 8px 10px 16px;box-shadow:0 8px 30px #0008}
 .meldung button{font:22px/1 system-ui;color:inherit;background:none;border:0;min-width:36px;min-height:36px;cursor:pointer}
+/* Lernweg, Lektion und Wissensbaum: gleich auf Handy und Computer. Die Farben kommen aus dem Design der Oberfläche. */
+.lb .lernweg{margin:0!important;background:var(--seite);border-radius:14px;padding:18px;display:grid;gap:10px}
+.lb .lernweg h2{font-size:28px;line-height:1.15;margin:-4px 0 0;overflow-wrap:break-word}
+.lb .lwstand{display:flex;align-items:center;gap:8px;padding-bottom:4px}.lb .lwstand .bar{flex:1;max-width:none;margin:0}
+.lb .btn.gross{width:100%}.lb .neuesthema{margin-top:12px}
+.lb .pfadstufe+.pfadstufe{margin-top:16px}.lb .pfadstufe h3{font-size:14px;font-weight:600;color:var(--leise);margin:0 0 4px;padding:0}
+.lb .stufenwahl{flex:none;width:auto;min-width:0;max-width:124px}
+.lb .ordnen{list-style:none;padding:0;margin:12px 0;display:grid;gap:10px}.lb .ordnen li{display:flex;align-items:center;justify-content:space-between;gap:12px}.lb .ordnen span{min-width:0;overflow-wrap:break-word}.lb .ordnen small{display:block}
+.lb .lektion section p{white-space:pre-line}.lb .lektion .merksatz{background:var(--seite);border-radius:10px;padding:14px 16px}.lb .lektion .aktionen{margin-top:24px}.lb .lektion>.muted{margin-top:16px}
+.lb .ende{display:flex;flex-wrap:wrap;gap:8px}

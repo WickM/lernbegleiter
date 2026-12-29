@@ -134,7 +134,7 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 14); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 15); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 9", alter: "unter 10" })).text).level, "einfach");
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 17", alter: "14 bis 17" })).text).level, "mittel");
@@ -162,8 +162,8 @@ test("Einstellungen und tägliche Sicherung", () => {
 });
 
 test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Notiz", async () => {
-  const say: any[] = [["teilweise"], ["falsch", "Hält CO2 für die Quelle"], ["falsch"], ["anderes"], ["richtig"], ["richtig"], ["teilweise"], ["richtig"]]; let bad = false;
-  const { call, id, pid, seen } = await setup({ llm: () => { if (bad) return 500; const [verdict, error = ""] = say.shift(); return { verdict, error, reply: "Antwort " + verdict }; } });
+  const say: any[] = [["teilweise"], ["falsch", "Hält CO2 für die Quelle"], ["falsch"], ["anderes"], ["richtig"], ["richtig"], ["teilweise"], ["richtig"], ["richtig", "", "brüche addieren"]]; let bad = false;
+  const { call, id, pid, seen, db } = await setup({ llm: () => { if (bad) return 500; const [verdict, error = "", verbindung = ""] = say.shift(); return { verdict, error, verbindung, reply: "Antwort " + verdict }; } });
   const cid = id("Lichtreaktion"), send = async (text: string, mid = crypto.randomUUID()) => (await call("POST", `/api/konzepte/${cid}/chat`, { id: mid, text }));
   let c = (await send("Pflanzen brauchen Licht")).body; assert.deepEqual([c.phase, c.stage], ["leiter", 0]);
   c = (await send("CO2")).body; assert.deepEqual([c.stage, c.tries], [0, 1]);
@@ -171,9 +171,10 @@ test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Noti
   c = (await send("Was gibt es zu essen?")).body; assert.deepEqual([c.stage, c.tries], [1, 0]);
   const mid = crypto.randomUUID(); c = (await send("Wasser", mid)).body; assert.equal(c.phase, "transfer"); assert.equal((await send("Wasser", mid)).body.msgs.length, c.msgs.length);
   bad = true; assert.equal((await send("x")).status, 502); bad = false;
-  c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "fertig");
+  c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "verknuepfen");
+  db.exec("UPDATE concepts SET last_seen = '2027-01-04' WHERE title = 'Brüche addieren'"); c = (await send("Teilen\nwie beim Kuchen")).body; assert.equal(c.phase, "fertig");
   const snap = (await call("GET", `/api/profile/${pid}/alles`)).body, n = snap.concepts.find((x: any) => x.id === cid);
-  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.4, "2027-01-05", 2]); assert.equal(snap.streak, 1); assert.equal(snap.streakInfo.best, 1); assert.ok(snap.ranking.some((r: any) => r.current === 1 && r.joker));
+  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.6, "2027-01-05", 2]); assert.match(n.body, /## Verbindungen\n- \[\[Brüche addieren\]\]: Teilen wie beim Kuchen/); assert.equal(snap.streak, 1); assert.equal(snap.streakInfo.best, 1); assert.ok(snap.ranking.some((r: any) => r.current === 1 && r.joker));
   assert.equal(snap.chats[cid].phase, "fertig"); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
   assert.equal((await send("mehr")).status, 409); assert.equal((await call("DELETE", `/api/konzepte/${cid}/chat`)).status, 204);
   assert.equal((await call("DELETE", `/api/fehler/${n.errors[0].id}`)).status, 204);
@@ -266,7 +267,7 @@ test("Lange nicht gefragte Aufgaben kommen zuerst", async () => {
 test("Datenbank: Stand 0.2.0 wird übernommen, eine neuere Version abgelehnt", () => {
   const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
   createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
-  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; ALTER TABLE profiles DROP COLUMN school; ALTER TABLE profiles DROP COLUMN grade; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
+  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; ALTER TABLE profiles DROP COLUMN school; ALTER TABLE profiles DROP COLUMN grade; ALTER TABLE concepts DROP COLUMN tier; DROP TABLE lessons; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
   db = openDb(dir); assert.equal((db.prepare("SELECT name FROM profiles").get() as any).name, "Alt"); assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers_task'").get());
   db.exec("PRAGMA user_version = 999"); db.close(); assert.throws(() => openDb(dir), /neueren Version/);
 });
@@ -336,7 +337,7 @@ test("FSRS: alte Antworten werden beim Update einmal nachgespielt", async () => 
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, opts = { tz: "Europe/Vienna", approve: false, ai: null, now: () => clock.now };
   let s = createService(db, opts);
   const p = s.createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
-  const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], type: "concept", sourceId: null, pages: [], generate: false } as any);
+  const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], tier: "", type: "concept", sourceId: null, pages: [], generate: false } as any);
   s.addTasks(c.id, [{ t: "karte", front: "Risikoklassen?", back: "vier" }], "hand");
   const r = s.startRun(p.id, { mode: "karten", path: "", cids: [c.id], n: 8, due: false } as any);
   await s.answer(r.id, { task: r.tasks[0]!.id, answer: "gut" } as any);
@@ -376,4 +377,45 @@ test("Niveau für die KI enthält das Alter", async () => {
   assert.match(niveau({ level: "mittel", age: "14 bis 17", school: "AHS", grade: 11 }), /Österreich AHS, 11\. Schulstufe/);
   assert.doesNotMatch(niveau({ level: "mittel", age: "", school: "AHS", grade: 0 }), /Schulstufe/);
   assert.match(niveau({ level: "fach", age: "18 oder älter" }), /erwachsen/);
+});
+
+test("Thema: als Wissensbaum vorgeschlagen, ohne Kreise und unbekannte Titel, nichts gespeichert", async () => {
+  const { call, pid, seen } = await setup({ llm: () => ({ path: "Biologie/Zelle", konzepte: [{ titel: "Zelle", notiz: "n", stufe: "Stamm", baut_auf: ["Zellkern", "Gibt es nicht"] }, { titel: "Zellkern", stufe: "ast", baut_auf: ["zelle", "Chlorophyll"] }, { titel: "Chromatin", stufe: "zweig", baut_auf: ["Zellkern"] }] }) });
+  const r = (await call("POST", `/api/profile/${pid}/thema`, { thema: "Die Zelle", vorwissen: "Pflanzen haben Zellen" })).body;
+  assert.deepEqual(r.proposals.map((x: any) => [x.title, x.tier, x.needs]), [["Zelle", "stamm", ["Zellkern"]], ["Zellkern", "ast", ["Chlorophyll"]], ["Chromatin", "", ["Zellkern"]]]);
+  assert.equal((await call("GET", `/api/profile/${pid}/konzepte`)).body.length, 3); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
+  const none = await setup(); assert.equal((await none.call("POST", `/api/profile/${none.pid}/thema`, { thema: "x" })).status, 503); assert.equal((await none.call("POST", `/api/profile/${none.pid}/thema`, { thema: "" })).status, 400);
+});
+
+test("Lektion: geschrieben, geprüft, gespeichert, danach fragt der Tutor daraus", async () => {
+  const l = { anknuepfen: "a", erklaerung: "falsch", beispiel: "b", merksatz: "m", frage: "Was wird gespalten?" }; let bad = true;
+  const { call, id, seen } = await setup({ llm: (p) => bad ? 500 : p.startsWith("Schreibe") ? l : p.startsWith("Prüfe") ? { ...l, erklaerung: "berichtigt" } : { verdict: "richtig", reply: "Gut." } });
+  const cid = id("Lichtreaktion"), ask = (neu = false) => call("POST", `/api/konzepte/${cid}/lektion`, { neu });
+  const wait = async () => { let r = (await ask()).body; for (let i = 0; i < 100 && r.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 15)); r = (await ask()).body; } return r; };
+  assert.equal((await call("POST", `/api/konzepte/${cid}/lektion/ueben`)).status, 409);
+  await ask(); await new Promise((ok) => setTimeout(ok, 100)); bad = false;
+  const r = await wait(); assert.equal(r.lesson.erklaerung, "berichtigt"); const n = seen.length; await ask(); assert.equal(seen.length, n, "gespeicherte Lektion kostet keine neue Anfrage");
+  assert.match(seen.at(-2).body.messages[1].content, /Chlorophyll/, "knüpft an die Voraussetzung an");
+  const c = (await call("POST", `/api/konzepte/${cid}/lektion/ueben`)).body; assert.deepEqual([c.phase, c.msgs[0].text], ["leiter", "Was wird gespalten?"]);
+  for (const t of ["Wasser", "Neuer Fall", "Erklärung", "wie beim Wasserkocher"]) await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: t });
+  const k = (await call("GET", `/api/konzepte/${cid}`)).body; assert.deepEqual([k.mastery, k.status], [0.5, "sicher"]); assert.match(k.body, /## Verbindungen\n- wie beim Wasserkocher/);
+});
+
+test("Lernweg: Stamm zuerst, Blätter warten, eine nahe Prüfung hebt das Warten auf", async () => {
+  const { call, pid, db } = await setup();
+  const add = async (title: string, tier: string, prereq: string[] = []) => (await call("POST", `/api/profile/${pid}/konzepte`, { title, path: "Geschichte/Rom", tier, prereq })).body.id as string;
+  const leaf = await add("Toga", "blatt"), branch = await add("Senat", "ast"), stem = await add("Republik", "stamm");
+  const snap = async () => { const s = (await call("GET", `/api/profile/${pid}/alles`)).body; return { next: s.next as string[], waits: (x: string) => s.concepts.find((c: any) => c.id === x).waits as string[] }; };
+  let s = await snap(); assert.ok(s.next.includes(stem) && !s.next.includes(leaf) && !s.next.includes(branch)); assert.deepEqual(s.waits(leaf).sort(), [branch, stem].sort());
+  db.exec(`UPDATE concepts SET mastery = 0.6, last_seen = '2027-01-03' WHERE id = '${stem}'`);
+  s = await snap(); assert.ok(s.next.includes(branch) && !s.next.includes(stem)); assert.deepEqual(s.waits(leaf), [branch]);
+  await call("POST", `/api/profile/${pid}/termine`, { title: "SA", kind: "schularbeit", day: "2027-01-08", path: "Geschichte" });
+  s = await snap(); assert.deepEqual(s.waits(leaf), []); assert.ok(s.next.indexOf(branch) < s.next.indexOf(leaf) && s.next.includes(leaf));
+  assert.equal((await call("PATCH", `/api/konzepte/${leaf}`, { tier: "ast" })).body.tier, "ast"); assert.equal((await call("PATCH", `/api/konzepte/${leaf}`, { tier: "wurzel" })).status, 400);
+});
+
+test("Ordnen: Vorschlag für ein vorhandenes Thema, gespeichert wird nichts", async () => {
+  const { call, pid, id } = await setup({ llm: () => ({ konzepte: [{ titel: "chlorophyll", stufe: "blatt", baut_auf: ["Lichtreaktion"] }, { titel: "Lichtreaktion", stufe: "stamm", baut_auf: [] }] }) });
+  const r = (await call("POST", `/api/profile/${pid}/ordnen`, { path: "Biologie" })).body; assert.equal(r.length, 2);
+  const chl = r.find((x: any) => x.id === id("Chlorophyll")); assert.deepEqual([chl.tier, chl.prereq], ["blatt", []], "der Kreis fällt weg"); assert.equal((await call("GET", `/api/konzepte/${chl.id}`)).body.tier, "");
 });

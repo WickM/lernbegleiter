@@ -32,24 +32,56 @@ export function applyAnswer(c: Memory, a: { score: number; weight: number; q: nu
   return { ...sm2(c, a.q, now), mastery: round2(Math.min(1, Math.max(0, c.mastery + delta))), last_seen: now };
 }
 
-export type PlanConcept = Memory & { id: string; prereq: string[] };
-/** Voraussetzungen zuerst, sonst in der gegebenen Reihenfolge. Zyklen werden toleriert. */
-export function learningPath<T extends { id: string; prereq: string[] }>(cs: T[]): T[] {
+/** Wissensbaum: Der Stamm trägt das Thema, Äste sind die großen Teile, Blätter die Einzelheiten. "" heißt noch nicht eingeordnet. */
+export const TIERS = ["stamm", "ast", "blatt"] as const;
+export type Tier = "" | (typeof TIERS)[number];
+type Node = { id: string; prereq: string[]; tier?: Tier; path?: string };
+const rank = (t?: Tier) => (t === "stamm" ? 0 : t === "blatt" ? 2 : 1);
+
+export type PlanConcept = Memory & Node;
+/** Voraussetzungen zuerst, dann je Ordner Stamm, Äste, Blätter, sonst in der gegebenen Reihenfolge. Zyklen werden toleriert. */
+export function learningPath<T extends Node>(xs: T[]): T[] {
+  const folders = [...new Set(xs.map((c) => c.path))];
+  const cs = [...xs].sort((a, b) => folders.indexOf(a.path) - folders.indexOf(b.path) || rank(a.tier) - rank(b.tier));
   const byId = new Map(cs.map((c) => [c.id, c])), seen = new Set<string>(), out: T[] = [];
   const visit = (c: T) => { if (seen.has(c.id)) return; seen.add(c.id); c.prereq.forEach((p) => { const x = byId.get(p); if (x) visit(x); }); out.push(c); };
   cs.forEach(visit);
   return out;
 }
 
-/** Verteilt Lernen, Karten, Quiz und Test auf die Lerntage. busy: Minuten, die andere Pläne schon belegen. cap: Tagesbudget des Profils über alle Pläne. */
-export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; cap?: number; rules: Rules; newId: () => string }) {
+/** Kommt man von a über Voraussetzungen zu b? */
+const leadsTo = (needs: Map<string, string[]>, a: string, b: string) => {
+  const seen = new Set<string>(), todo = [a];
+  while (todo.length) { const x = todo.pop()!; if (x === b) return true; if (seen.has(x)) continue; seen.add(x); todo.push(...(needs.get(x) ?? [])); }
+  return false;
+};
+/** Nimmt vorgeschlagene Voraussetzungen auf und lässt weg, was einen Kreis schließen würde. known: was schon gilt. */
+export function addNeeds(items: { key: string; needs: string[] }[], known = new Map<string, string[]>()) {
+  const g = new Map([...known].map(([k, v]) => [k, [...v]]));
+  for (const x of items) for (const n of x.needs) if (!(g.get(x.key) ?? []).includes(n) && !leadsTo(g, n, x.key)) g.set(x.key, [...(g.get(x.key) ?? []), n]);
+  return g;
+}
+
+/** Was vor einem Konzept noch sitzen sollte: seine Voraussetzungen und der Stamm, bei Blättern ohne Voraussetzung auch die Äste.
+ *  Das ist eine Empfehlung, gesperrt wird nichts. free: Konzepte, die wegen einer nahen Prüfung nicht warten. */
+export function waitsFor(cs: (Memory & Node)[], r: Rules, free = new Set<string>()): Map<string, string[]> {
+  const by = new Map(cs.map((c) => [c.id, c])), own = new Map(cs.map((c) => [c.id, c.prereq.filter((x) => by.has(x))]));
+  const above = (c: Node, tier: Tier) => cs.filter((x) => x.tier === tier && (x.path === c.path || (c.path ?? "").startsWith(x.path + "/"))).map((x) => x.id);
+  // Erst die Kanten zum Stamm, dann die zu den Ästen. addNeeds lässt weg, was einen Kreis schließt, sonst käme keins davon je dran.
+  const needs = addNeeds([...cs.filter((c) => c.tier === "ast" || c.tier === "blatt").map((c) => ({ key: c.id, needs: above(c, "stamm") })),
+    ...cs.filter((c) => c.tier === "blatt" && !own.get(c.id)!.length).map((c) => ({ key: c.id, needs: above(c, "ast") }))], own);
+  return new Map(cs.map((c) => [c.id, free.has(c.id) || isSafe(c, r) ? [] : needs.get(c.id)!.filter((x) => !isSafe(by.get(x)!, r) && !leadsTo(own, x, c.id))]));
+}
+
+/** Verteilt Lernen, Karten, Quiz und Test auf die Lerntage. Einen Test am Ende gibt es nur vor einer Prüfung (exam). busy: Minuten, die andere Pläne schon belegen. cap: Tagesbudget des Profils über alle Pläne. */
+export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; cap?: number; exam?: boolean; rules: Rules; newId: () => string }) {
   const n = daysBetween(o.start, o.end);
   const learn = Array.from({ length: Math.max(0, n + 1) }, (_, i) => addDays(o.start, i)).filter((d) => o.days[weekday(d)]);
   const items: Step[] = []; let missing = 0;
   if (!learn.length) return { items, missing: cs.length };
-  const testDay = learn[learn.length - 1]!, before = learn.length > 1 ? learn.slice(0, -1) : learn;
+  const exam = o.exam ?? true, testDay = learn[learn.length - 1]!, before = exam && learn.length > 1 ? learn.slice(0, -1) : learn;
   const free: Record<string, number> = Object.fromEntries(learn.map((d) => [d, Math.max(0, Math.min(o.minutes, (o.cap ?? o.minutes) - (o.busy?.[d] ?? 0)))]));
-  const testMin = Math.min(o.minutes, 15);
+  const testMin = exam ? Math.min(o.minutes, 15) : 0;
   free[testDay]! -= testMin;
   const put = (kind: Step["kind"], cid: string, min: number, from: string, optional = false) => {
     const d = before.find((x) => x >= from && free[x]! >= min);
@@ -67,6 +99,7 @@ export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; mi
     from = d;
     const k = put("karten", c.id, 5, addDays(d, 1)); if (k) put("quiz", c.id, 5, addDays(k, 2));
   }
+  if (!exam) return { items: items.sort((a, b) => a.day.localeCompare(b.day)), missing };
   // Auffrischen: Wer vor dem Test länger als 4 Tage nicht dran war, bekommt in den letzten Tagen noch ein Quiz.
   const last = new Map<string, string>();
   items.forEach((s) => { if (s.cid && (last.get(s.cid) ?? "") < s.day) last.set(s.cid, s.day); });

@@ -2,7 +2,9 @@
 
 Selbst gehostete Lern-App für die Familie, für Computer und Handy. Ein Container mit Web-App, REST-Schnittstelle und MCP-Zugang für OpenClaw. Alle Daten liegen in einer SQLite-Datei im Volume `daten`.
 
-**Enthalten:** Profile, Konzepte als verlinkte Notizen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
+**So wird gelernt:** Du nennst ein Thema oder fotografierst Schulstoff. Die KI bereitet es als Wissensbaum auf: Stamm (Grundidee), Äste (große Teile), Blätter (Einzelheiten). Zu jedem Konzept gibt es eine kurze Lektion, dann probierst du selbst, erklärst es dem Tutor und verknüpfst es mit etwas Bekanntem. Der Lernweg zeigt, was als Nächstes dran ist.
+
+**Enthalten:** Profile, Konzepte als verlinkte Notizen, Lernweg und Lektionen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Lektionen, Themen, Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
 
 **Noch nicht enthalten:** PDF- und Link-Import, Nutzung ohne Verbindung zum Server.
 
@@ -97,7 +99,7 @@ So kannst du OpenClaw zum Beispiel sagen: „Trag am 12. Jänner die Mathe-Schul
 
 `MCP_TOKEN` muss auch in der Umgebung von OpenClaw gesetzt sein. Prüfen: `openclaw mcp doctor lernbegleiter --probe`.
 
-Werkzeuge: `profile_auflisten`, `heute`, `lernstand`, `rangliste`, `konzepte_suchen`, `konzept_lesen`, `konzept_anlegen`, `aufgaben_hinzufuegen`, `termine_auflisten`, `termin_eintragen`, `lernplan_erstellen`. Löschen und Mastery setzen geht über MCP nicht. Gib diese Werkzeuge nicht dem Agenten, der als `LLM_MODELL` eingetragen ist.
+Werkzeuge: `profile_auflisten`, `heute`, `lernstand`, `rangliste`, `konzepte_suchen`, `konzept_lesen`, `konzept_anlegen`, `stufe_setzen`, `aufgaben_hinzufuegen`, `termine_auflisten`, `termin_eintragen`, `lernplan_erstellen`. Löschen und Mastery setzen geht über MCP nicht. Gib diese Werkzeuge nicht dem Agenten, der als `LLM_MODELL` eingetragen ist.
 
 ## REST
 
@@ -109,6 +111,8 @@ Alle Adressen beginnen mit `/api`. Anmeldung mit Cookie (`POST /anmelden {"passw
 | `GET /profile/:id/heute` · `/lernstand` · `/export` | Tagesübersicht, Stand, vollständiger Export |
 | `GET /rangliste` | Streak, Rekord und Wochen-Joker aller Profile |
 | `GET, POST /profile/:id/konzepte` · `GET, PATCH, DELETE /konzepte/:id` | Konzepte mit Notiz |
+| `POST /profile/:id/thema` · `/ordnen` | Thema als Wissensbaum aufbereiten (`{"thema","fach","ziel","vorwissen"}`), vorhandenes Thema ordnen (`{"path"}`). Beide schlagen nur vor |
+| `POST /konzepte/:id/lektion` · `/lektion/ueben` | Lektion holen oder schreiben lassen (`{"neu":true}` schreibt sie neu), danach das Tutor-Gespräch damit beginnen |
 | `GET /profile/:id/alles` | alles für die Oberfläche in einer Antwort |
 | `POST, DELETE /konzepte/:id/chat` | Tutor-Chat: `{"id","text"}` senden, Gespräch neu beginnen |
 | `POST, DELETE /profile/:id/assistent` · `POST /profile/:id/assistent/:vorschlag` | Assistent: `{"id","text"}` senden, Gespräch neu beginnen, Vorschlag mit `{"ok":true}` ausführen oder mit `false` verwerfen |
