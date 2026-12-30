@@ -49,7 +49,7 @@ function toProfile(x, old) {
     return [c.title, n];
   }));
   const ui = old || emptyUi();
-  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, streakInfo: x.streakInfo ?? { current: x.streak, best: x.streak, joker: true }, ranking: x.ranking ?? [], ai: x.ai, assistant: x.assistant, next: names(x.next || []), asking: old?.asking ?? null, concepts,
+  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, streakInfo: x.streakInfo ?? { current: x.streak, best: x.streak, joker: true }, ranking: x.ranking ?? [], ai: x.ai, assistant: x.assistant, next: names(x.next || []), asking: old?.asking ?? null, topicBy: x.topicBy ?? "", topics: x.topics ?? [], concepts,
     events: x.events.map((e) => ({ ...e, day: offset(e.day, x.today), cids: names(e.cids) })),
     plans: Object.fromEntries(x.plans.map((p) => [p.id, { ...p, end: offset(p.end, x.today), cids: names(p.cids), items: p.items.map((s) => ({ ...s, day: offset(s.day, x.today), cid: s.cid && title[s.cid] })).filter((s) => s.cid !== undefined) }])),
     chats: Object.fromEntries(Object.entries(x.chats).filter(([id]) => title[id]).map(([id, c]) => [title[id], { ...c, typing: false }])) };
@@ -181,8 +181,11 @@ export function createStore(reducer, start, onError) {
     async createTasks(title) { const p = state.profiles[state.active]; await chain; await api("POST", `/konzepte/${p.concepts[title].sid}/aufgaben/erzeugen`, {}); await refresh(); },
 
     /* Lernen */
-    /** Lässt ein Thema als Wissensbaum aufbereiten. Gespeichert wird erst mit addConcepts. */
-    planTopic: (x) => api("POST", `/profile/${state.active}/thema`, x),
+    /** Gibt ein Lernkonzept in Auftrag. Es entsteht im Hintergrund und steht dann in p.topics. */
+    async orderTopic(x) { const pid = state.active, r = await api("POST", `/profile/${pid}/lernkonzepte`, { id: uid(), ...x }); version++; await quietly(pid); return r; },
+    /** Nach dem Anlegen der Konzepte: Ziel und Quellen gelten ab jetzt für diesen Ordner. */
+    async topicDone(id, path) { const pid = state.active; await chain; await api("POST", `/lernkonzepte/${id}/angelegt`, { path }); version++; await quietly(pid); },
+    async deleteTopic(id) { const pid = state.active; await api("DELETE", `/lernkonzepte/${id}`); version++; await quietly(pid); },
     /** Stufen und Voraussetzungen für ein vorhandenes Thema vorschlagen lassen, nach Titel. */
     async suggestTree(path) {
       const p = state.profiles[state.active], title = Object.fromEntries(Object.values(p.concepts).map((c) => [c.sid, c.id]));
@@ -196,7 +199,7 @@ export function createStore(reducer, start, onError) {
     /** Holt die Lektion. Fehlt sie, schreibt der Server sie im Hintergrund, dann ist status "wartet". */
     async lesson(title, neu = false) { const c = state.profiles[state.active].concepts[title]; await flush(); await chain; return api("POST", `/konzepte/${c.sid}/lektion`, { neu }); },
     /** Beginnt nach der Lektion ein neues Gespräch mit ihrer Frage. */
-    async practice(title) { await flush(); await chain; const pid = state.active, x = await api("POST", `/konzepte/${state.profiles[pid].concepts[title].sid}/lektion/ueben`); version++; setProfile(pid, (p) => ({ ...p, chats: { ...p.chats, [title]: { ...x, typing: false } } })); quietly(pid); },
+    async practice(title, frage = false) { await flush(); await chain; const pid = state.active, x = await api("POST", `/konzepte/${state.profiles[pid].concepts[title].sid}/lektion/ueben`, { frage }); version++; setProfile(pid, (p) => ({ ...p, chats: { ...p.chats, [title]: { ...x, typing: false } } })); quietly(pid); },
 
     /* Assistent: p.assistant ist das Gespräch, p.asking die Nachricht, auf die er gerade antwortet. */
     async askAssistant(text) {
@@ -230,8 +233,8 @@ export function useServer(reducer, start, onError) {
     document.addEventListener("visibilitychange", again); window.addEventListener("pagehide", store.flush);
     return () => { document.removeEventListener("visibilitychange", again); window.removeEventListener("pagehide", store.flush); };
   }, []);
-  // Solange Aufgaben entstehen, ab und zu nachsehen.
-  const working = Object.values(s.profiles[s.active].concepts).some((c) => c.working);
+  // Solange Aufgaben oder Lernkonzepte entstehen, ab und zu nachsehen.
+  const working = Object.values(s.profiles[s.active].concepts).some((c) => c.working) || s.profiles[s.active].topics?.some((t) => t.status === "wartet");
   useEffect(() => { if (!working) return; const t = setInterval(() => store.refresh().catch(() => {}), 4000); return () => clearInterval(t); }, [working, s.active]);
   return [s, store.dispatch, store];
 }

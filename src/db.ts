@@ -46,6 +46,10 @@ ALTER TABLE profiles ADD COLUMN grade INTEGER NOT NULL DEFAULT 0;
 `, `
 ALTER TABLE concepts ADD COLUMN tier TEXT NOT NULL DEFAULT '';
 CREATE TABLE lessons (cid TEXT PRIMARY KEY REFERENCES concepts(id) ON DELETE CASCADE, status TEXT NOT NULL, data TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', created TEXT NOT NULL);
+`, `
+CREATE TABLE topics (id TEXT PRIMARY KEY, profile TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, status TEXT NOT NULL, thema TEXT NOT NULL, fach TEXT NOT NULL DEFAULT '', ziel TEXT NOT NULL DEFAULT '', vorwissen TEXT NOT NULL DEFAULT '',
+  origin TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', concepts TEXT NOT NULL DEFAULT '[]', sources TEXT NOT NULL DEFAULT '[]', message TEXT NOT NULL DEFAULT '', created TEXT NOT NULL);
+CREATE INDEX topics_profile ON topics (profile, created);
 `];
 
 export function openDb(dir: string) {

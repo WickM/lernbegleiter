@@ -29,9 +29,11 @@ schema:
   llm_token: password?
   llm_modell: str
   llm_zeitlimit_sek: int(10,600)
+  lernagent_modell: str?
   windmill_url: url?
   windmill_token: password?
   windmill_workspace: str
+  lernkonzept_flow: str?
   aufgaben_freigeben: bool
   beispieldaten: bool
   tz: str

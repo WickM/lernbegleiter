@@ -1,5 +1,5 @@
 /** Die Hilfe-Leiter als reine Regel. Die KI beurteilt die Antwort und formuliert, dieser Code entscheidet, was als Nächstes passiert. */
-export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "anderes"] as const;
+export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "rueckfrage", "anderes"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean };
 export type Chat = { phase: "vorwissen" | "leiter" | "transfer" | "feynman" | "verknuepfen" | "fertig"; stage: number; tries: number; maxStage: number; retry: number; seenBefore: string | null; msgs: Message[] };
@@ -8,7 +8,7 @@ export type Move = { set: Partial<Chat>; say: string; rung?: number; tag?: strin
 export const startChat = (title: string, seenBefore: string | null): Chat => ({ phase: "vorwissen", stage: 0, tries: 0, maxStage: 0, retry: 0, seenBefore, msgs: [{ id: "m0", who: "t", text: `Was weißt du schon über „${title}“?` }] });
 
 /** Nach einer Lektion fragt der Tutor gleich nach dem Kern. Wer hängt, bekommt die Hilfe-Leiter. */
-export const startAfterLesson = (question: string, seenBefore: string | null): Chat => ({ phase: "leiter", stage: 0, tries: 0, maxStage: 0, retry: 0, seenBefore, msgs: [{ id: "m0", who: "t", text: question, tag: "Selbst probieren" }] });
+export const startAfterLesson = (question: string, seenBefore: string | null, ask = false): Chat => ({ phase: "leiter", stage: 0, tries: 0, maxStage: 0, retry: 0, seenBefore, msgs: [{ id: "m0", who: "t", text: ask ? `Frag ruhig, was dir noch unklar ist. Wenn alles klar ist, probier es selbst: ${question}` : question, tag: "Selbst probieren" }] });
 
 const RUNG = ["eine Denkfrage, die zum Kern führt, ohne ihn zu verraten", "einen kleinen Hinweis und eine Frage dazu", "einen stärkeren Hinweis, zum Beispiel einen Vergleich, und eine Frage dazu", "eine Teillösung, bei der nur noch der letzte Schritt fehlt, und die Frage nach diesem Schritt"];
 const EXPLAIN = "Bitte darum, das Konzept jetzt mit eigenen Worten so zu erklären, dass ein Freund es versteht.";
@@ -18,6 +18,9 @@ export function move(c: Chat, v: Verdict): Move {
   const stay = (say: string, set: Partial<Chat> = {}, error = false): Move => ({ set, say, gain: 0, error });
   const good = v === "richtig" || v === "teilweise";
   if (v === "anderes") return stay("Geh kurz und freundlich darauf ein und führe zur letzten Frage zurück. Bei Sorgen, Angst oder Gefahr: Nimm es ernst und rate, mit einer Vertrauensperson zu sprechen.");
+  // Nach dem Abschluss geht das Gespräch frei weiter. Es zählt nichts mehr, darum darf hier gefragt und vertieft werden.
+  if (c.phase === "fertig") return stay("Das Konzept ist besprochen, das Gespräch geht frei weiter. Beantworte Fragen vollständig und mit einem Beispiel. Will die Person Verständnisfragen, stelle eine nach der anderen, insgesamt höchstens drei, und sag nach jeder Antwort, was stimmt und was fehlt. Geht es um das ganze Thema, frag nach dem Zusammenhang zwischen den Konzepten aus thema. Sag danach, was sitzt und was sich zu wiederholen lohnt. Hier darf eine Antwort auch ohne Frage enden.");
+  if (v === "rueckfrage") return stay("Beantworte die Rückfrage zuerst richtig und verständlich, mit einem kurzen Beispiel. Verrät die Antwort die Lösung deiner offenen Frage, erkläre nur den Teil davor. Lade kurz zu weiteren Rückfragen ein und führe dann zur offenen Frage zurück.");
   const solve = (lead: string): Move => ({ set: { phase: "transfer", stage: 4, maxStage: 4, retry: 0 }, say: `${lead} Erkläre die vollständige Lösung verständlich. Stelle danach eine leichte neue Frage, in der dasselbe Wissen angewendet wird.`, rung: 4, gain: 0 });
   const next = (lead: string, error = false): Move => {
     const n = c.stage + 1; if (n >= 4) return { ...solve(lead), error };
@@ -45,7 +48,6 @@ export function move(c: Chat, v: Verdict): Move {
     case "verknuepfen": return good
       ? { set: { phase: "fertig" }, say: "Greif die Verbindung auf: Sag, was daran passt, und wenn nötig, wo der Vergleich endet. Schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 1, connect: true }
       : { set: { phase: "fertig" }, say: "Nenne freundlich selbst eine passende Verbindung zu etwas Bekanntem und schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 0 };
-    default: return stay("Schließe das Gespräch freundlich ab.");
   }
 }
 /** Ersetzt den Text unter einer Überschrift in der Notiz. */

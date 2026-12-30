@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { FORMATS, type Ai, type Lesson } from "./ai.ts";
+import { FORMATS, TopicPlan, type Ai, type Lesson, type Source, type TopicOrder } from "./ai.ts";
 import type { Workflows } from "./workflows.ts";
 import { addToSection, move, setSection, startAfterLesson, startChat, type Chat, type Message } from "./tutor.ts";
 import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
@@ -39,7 +39,8 @@ export const Input = {
   concept: z.object({ id, title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]), tier: tier.default(""), type: z.enum(["concept", "journal"]).default("concept"), sourceId: z.uuid().nullable().default(null), pages: z.array(z.number().int().min(0).max(7)).max(8).default([]), generate: z.boolean().default(false) }),
   conceptPatch: z.object({ title: name, path, body: z.string().max(50_000), source: z.string().max(300), tags: z.array(z.string().max(60)).max(20), prereq: ids, tier }).partial(),
   tree: z.object({ path }),
-  topic: z.object({ thema: z.string().trim().min(1).max(200), fach: z.string().trim().max(120).default(""), ziel: z.string().trim().max(300).default(""), vorwissen: z.string().trim().max(1000).default("") }),
+  topicDone: z.object({ path }),
+  topic: z.object({ id, thema: z.string().trim().min(1).max(200), fach: z.string().trim().max(120).default(""), ziel: z.string().trim().max(300).default(""), vorwissen: z.string().trim().max(1000).default("") }),
   generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES), wish: z.string().max(300).default("") }),
   run: z.object({ mode: z.enum(["quiz", "test", "karten"]), path: path.default(""), cids: ids.default([]), types: types.optional(), n: z.number().int().min(1).max(50).default(8), due: z.boolean().default(false) }),
   answer: z.object({ id: z.uuid().optional(), task: z.string(), answer: z.union([z.string().max(8000), z.array(z.string().max(1000)).max(10)]) }),
@@ -66,7 +67,7 @@ export const niveau = (p: { level: string; age: string; school?: string; grade?:
   return st ? `${base}, Österreich ${st} (Stoff und Schwierigkeit am Lehrplan dieser Stufe ausrichten)` : base;
 };
 
-export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; now?: () => Date }) {
+export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; topicFlow?: string; now?: () => Date }) {
   const clock = () => (o.now?.() ?? new Date());
   const day0 = () => today(o.tz, clock());
   const stamp = () => clock().toISOString();
@@ -170,6 +171,35 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     const names = new Map([...concepts(pid), ...xs].map((y) => [y.title.toLowerCase(), y.title]));
     return addNeeds(xs.map((y) => ({ key: y.title, needs: y.baut_auf.map((t) => names.get(t.trim().toLowerCase())).filter((t) => t !== undefined) })));
   };
+  type TopicRow = { id: string; status: string; thema: string; fach: string; ziel: string; vorwissen: string; origin: string; path: string; message: string; created: string; sources: Source[]; proposals: { title: string; note: string; tier: Tier; needs: string[] }[] };
+  const toTopic = (r: Row): TopicRow => { const { profile: _, concepts: k, ...x } = r; return { ...x, sources: JSON.parse(r.sources), proposals: JSON.parse(k) } as TopicRow; };
+  const topicRow = (id: string) => { const r = get("SELECT * FROM topics WHERE id = ?", id); if (!r) throw missing("Lernkonzept"); return r; };
+  const topicsOf = (pid: string) => all("SELECT * FROM topics WHERE profile = ? ORDER BY created DESC, rowid DESC", pid).map(toTopic);
+  /** Das angelegte Lernkonzept, zu dem ein Konzept gehört: das mit dem genauesten Ordner. */
+  const topicFor = (c: Concept) => topicsOf(c.profile).filter((t) => t.status === "angelegt" && t.path && inPath(c, t.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  const words = (x: string) => new Set(x.toLowerCase().match(/[\p{L}\d]{4,}/gu) ?? []);
+  /** Der Auftrag: Wunsch, Niveau und was in der App schon da ist. Nie ein Name. Notizen gehen nur zu verwandten Konzepten mit. */
+  const topicOrder = (p: Profile, x: { id: string; thema: string; fach: string; ziel: string; vorwissen: string }): TopicOrder => {
+    const cs = concepts(p.id).filter((c) => c.type !== "journal"), want = words(`${x.thema} ${x.ziel}`);
+    const near = new Set(cs.map((c) => ({ c, n: [...words(`${c.title} ${c.path}`)].filter((w) => want.has(w)).length * 3 + [...words(c.body)].filter((w) => want.has(w)).length })).filter((y) => y.n > 0).sort((a, b) => b.n - a.n).slice(0, 8).map((y) => y.c.id));
+    return { auftrag: x.id, thema: x.thema, fach: x.fach, ziel: x.ziel, vorwissen: x.vorwissen, niveau: niveau(p), ordner: [...new Set(cs.map((c) => c.path))].slice(0, 60), vorhandene_konzepte: [...cs].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id))).slice(0, 150).map((c) => ({ titel: c.title, stand: statusOf(c, p.rules), ...(near.has(c.id) ? { notiz: c.body.slice(0, 600) } : {}) })) };
+  };
+  /** Prüft ein Lernkonzept von außen und legt es als Vorschlag ab. Konzepte entstehen erst, wenn es jemand in der App bestätigt. */
+  const topicReady = (tid: string, pid: string, r: z.output<typeof TopicPlan>) => {
+    const xs = r.konzepte.map((k) => ({ title: k.titel, note: k.notiz, tier: k.stufe, baut_auf: k.baut_auf })), needs = needsByTitle(pid, xs);
+    run("UPDATE topics SET status = 'fertig', path = ?, concepts = ?, sources = ?, message = '' WHERE id = ?", Input.tree.shape.path.parse(r.path), JSON.stringify(xs.map(({ baut_auf: _, ...y }) => ({ ...y, needs: needs.get(y.title) ?? [] }))), JSON.stringify(r.quellen), tid);
+  };
+  const makeTopic = async (tid: string) => {
+    const r = topicRow(tid), pid = r.profile as string;
+    try {
+      const x = topicOrder(profile(pid), r as any);
+      const open = () => get("SELECT status FROM topics WHERE id = ?", tid)?.status === "wartet"; // sonst inzwischen verworfen oder schon über MCP oder REST geliefert
+      const got = r.origin === "windmill" ? await o.flows!.run(o.topicFlow!, { auftrag: x }) : r.origin === "lernagent" ? await o.ai!.agentTopic(x) : await o.ai!.planTopic(x);
+      if (open()) topicReady(tid, pid, TopicPlan.parse(got));
+    } catch (e) { console.warn("Lernkonzept nicht erstellt:", (e as Error).message); run("UPDATE topics SET status = 'fehler', message = 'Das Lernkonzept ist nicht fertig geworden. Bitte versuch es gleich noch einmal.' WHERE id = ? AND status = 'wartet'", tid); }
+  };
+  const topicBy = () => (o.topicFlow && o.flows ? "windmill" : o.ai?.hasAgent ? "lernagent" : o.ai ? "ki" : "");
+
   /** Woran Lektion und Tutor anknüpfen können: die Voraussetzungen und alles, was schon geübt ist. */
   const knownTo = (c: Concept) => {
     const others = concepts(c.profile).filter((y) => y.id !== c.id && y.type !== "journal"), pre = others.filter((y) => c.prereq.includes(y.id));
@@ -177,7 +207,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   };
   const lessonOf = (cid: string) => { const r = get("SELECT * FROM lessons WHERE cid = ?", cid); return r ? { status: r.status as string, message: r.message as string, lesson: r.data ? JSON.parse(r.data) as Lesson : null } : null; };
   const writeLesson = async (cid: string) => {
-    try { const c = concept(cid), x = await o.ai!.lesson(c, c.tier, niveau(profile(c.profile)), knownTo(c)); run("UPDATE lessons SET status = 'fertig', data = ?, message = '' WHERE cid = ?", JSON.stringify(x), cid); }
+    try { const c = concept(cid), t = topicFor(c), x = await o.ai!.lesson(c, c.tier, niveau(profile(c.profile)), { ...knownTo(c), ...(t?.ziel ? { ziel: t.ziel } : {}), ...(t?.sources.length ? { quellen: t.sources.map(({ titel, inhalt }) => ({ titel, inhalt })) } : {}) }); run("UPDATE lessons SET status = 'fertig', data = ?, message = '' WHERE cid = ?", JSON.stringify(x), cid); }
     catch (e) { console.warn("Lektion nicht geschrieben:", (e as Error).message); run("UPDATE lessons SET status = 'fehler', message = 'Die Lektion ist nicht fertig geworden. Bitte versuch es gleich noch einmal.' WHERE cid = ?", cid); }
   };
   const readSource = async (id: string) => {
@@ -234,7 +264,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const service = {
     today: day0, hasAi: !!o.ai, canGenerate,
     /** Nach einem Neustart: offene Aufträge fortsetzen, abgebrochenes Lesen als Fehler zeigen. */
-    resume() { run("UPDATE lessons SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); run("UPDATE sources SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); return queue(); },
+    resume() { run("UPDATE topics SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); run("UPDATE lessons SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); run("UPDATE sources SET status = 'fehler', message = 'Der Server wurde neu gestartet. Bitte noch einmal versuchen.' WHERE status = 'wartet'"); return queue(); },
     /** Alles für die Oberfläche in einem Abruf. */
     snapshot(pid: string) {
       const p = profile(pid), cs = concepts(pid), group = <T,>(xs: Row[], f: (r: Row) => T) => { const m = new Map<string, T[]>(); xs.forEach((r) => m.set(r.cid, [...(m.get(r.cid) ?? []), f(r)])); return m; };
@@ -243,7 +273,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const drafts = new Map(all("SELECT t.cid, COUNT(*) AS n FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ? AND t.status = 'entwurf' GROUP BY t.cid", pid).map((r) => [r.cid as string, Number(r.n)]));
       const way = guide(p, cs);
       const busy = new Set(all("SELECT cid FROM jobs WHERE status = 'wartet'").map((r) => r.cid));
-      return { today: day0(), ai: !!o.ai, profile: p, events: service.events(pid), plans: plans(pid),
+      return { today: day0(), ai: !!o.ai, topicBy: topicBy(), topics: topicsOf(pid), profile: p, events: service.events(pid), plans: plans(pid),
         concepts: cs.map((c) => ({ ...view(c, p.rules), errors: err.get(c.id) ?? [], counts: Object.fromEntries(count.get(c.id) ?? []), drafts: drafts.get(c.id) ?? 0, working: busy.has(c.id), waits: way.waits.get(c.id) ?? [] })), next: way.next.map((c) => c.id),
         chats: Object.fromEntries(all("SELECT h.cid, h.data FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", pid).map((r) => [r.cid, JSON.parse(r.data) as Chat])),
         assistant: publicMessages(helpOf(pid)), streak: service.streak(pid), streakInfo: service.streakInfo(pid), ranking: service.ranking() };
@@ -276,7 +306,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     },
     exportProfile(id: string) {
       const p = profile(id);
-      return { exported: stamp(), profile: p, concepts: concepts(id), tasks: all("SELECT t.* FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ?", id).map((t) => ({ ...t, data: JSON.parse(t.data) })), answers: all("SELECT * FROM answers WHERE profile = ? ORDER BY created", id), events: service.events(id), plans: plans(id), errors: all("SELECT e.* FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ?", id),
+      return { exported: stamp(), profile: p, concepts: concepts(id), tasks: all("SELECT t.* FROM tasks t JOIN concepts c ON c.id = t.cid WHERE c.profile = ?", id).map((t) => ({ ...t, data: JSON.parse(t.data) })), answers: all("SELECT * FROM answers WHERE profile = ? ORDER BY created", id), events: service.events(id), plans: plans(id), topics: topicsOf(id), errors: all("SELECT e.* FROM errors e JOIN concepts c ON c.id = e.cid WHERE c.profile = ?", id),
         lessons: all("SELECT l.cid, l.data FROM lessons l JOIN concepts c ON c.id = l.cid WHERE c.profile = ? AND l.data <> ''", id).map((l) => ({ cid: l.cid, ...JSON.parse(l.data) })),
         chats: all("SELECT h.* FROM chats h JOIN concepts c ON c.id = h.cid WHERE c.profile = ?", id).map((h) => ({ cid: h.cid, ...JSON.parse(h.data) })),
         assistant: publicMessages(helpOf(id)),
@@ -306,15 +336,32 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     },
     deleteConcept(id: string) { concept(id); run("DELETE FROM concepts WHERE id = ?", id); },
 
-    /** Bereitet ein Thema als Wissensbaum auf. Die Form der Vorschläge ist dieselbe wie beim Material. */
-    async planTopic(pid: string, x: z.output<typeof Input.topic>) {
-      const p = profile(pid), cs = concepts(pid).filter((c) => c.type !== "journal");
-      if (!o.ai) throw new AppError(503, "Themen bereitet die KI auf. Bitte OpenClaw verbinden.");
-      let r; try { r = await o.ai.planTopic(x, niveau(p), [...new Set(cs.map((c) => c.path))], cs.map((c) => c.title)); }
-      catch (e) { console.warn("Thema nicht aufbereitet:", (e as Error).message); throw new AppError(502, "Das Aufbereiten hat nicht geklappt. Bitte versuch es gleich noch einmal."); }
-      const xs = r.konzepte.map((k) => ({ title: k.titel, note: k.notiz, tier: k.stufe, baut_auf: k.baut_auf })), needs = needsByTitle(pid, xs);
-      return { path: Input.tree.shape.path.parse(r.path), proposals: xs.map(({ baut_auf: _, ...y }) => ({ ...y, unsure: "", page: 0, needs: needs.get(y.title) ?? [] })) };
+    /** Gibt ein Lernkonzept in Auftrag: beim Windmill-Flow, beim Lernagenten oder, wenn beides fehlt, bei der KI ohne Recherche. */
+    orderTopic(pid: string, x: z.output<typeof Input.topic>) {
+      profile(pid); const tid = x.id ?? randomUUID(), old = get("SELECT * FROM topics WHERE id = ? AND profile = ?", tid, pid); if (old) return toTopic(old); // doppelt gesendet
+      const by = topicBy(); if (!by) throw new AppError(503, "Lernkonzepte erstellt die KI. Bitte OpenClaw verbinden.");
+      if (topicsOf(pid).filter((t) => t.status === "wartet").length >= 3) throw new AppError(409, "Es werden schon drei Lernkonzepte erstellt. Bitte warte, bis eines fertig ist.");
+      run("INSERT INTO topics (id, profile, status, thema, fach, ziel, vorwissen, origin, created) VALUES (?,?,'wartet',?,?,?,?,?,?)", tid, pid, x.thema, x.fach, x.ziel, x.vorwissen, by, stamp());
+      void makeTopic(tid); return toTopic(topicRow(tid));
     },
+    topics: (pid: string) => { profile(pid); return topicsOf(pid); },
+    /** Das Ergebnis zu einem Auftrag, wenn Agent oder Flow es selbst einträgt. Darf auch nach einer Zeitüberschreitung noch kommen. */
+    deliverTopic(tid: string, plan: unknown) {
+      const r = topicRow(tid); if (!["wartet", "fehler"].includes(r.status)) throw new AppError(409, "Zu diesem Auftrag gibt es schon ein Lernkonzept.");
+      topicReady(tid, r.profile, TopicPlan.parse(plan)); return toTopic(topicRow(tid));
+    },
+    /** Ein fertiges Lernkonzept von außen, zum Beispiel über MCP. Es wartet in der App auf Bestätigung. */
+    offerTopic(pid: string, x: z.output<typeof Input.topic>, plan: unknown) {
+      profile(pid); const r = TopicPlan.parse(plan), tid = randomUUID();
+      return tx(db, () => { run("INSERT INTO topics (id, profile, status, thema, fach, ziel, vorwissen, origin, created) VALUES (?,?,'wartet',?,?,?,?,'mcp',?)", tid, pid, x.thema, x.fach, x.ziel, x.vorwissen, stamp()); topicReady(tid, pid, r); return toTopic(topicRow(tid)); });
+    },
+    topic: (tid: string) => toTopic(topicRow(tid)),
+    /** Nach dem Anlegen: Ziel und Quellen gelten ab jetzt für diesen Ordner. Die Vorschläge haben ausgedient. */
+    topicDone(tid: string, x: z.output<typeof Input.topicDone>) {
+      if (!["fertig", "angelegt"].includes(topicRow(tid).status)) throw new AppError(409, "Dieses Lernkonzept ist noch nicht fertig.");
+      run("UPDATE topics SET status = 'angelegt', path = ?, concepts = '[]' WHERE id = ?", x.path, tid); return toTopic(topicRow(tid));
+    },
+    deleteTopic(tid: string) { topicRow(tid); run("DELETE FROM topics WHERE id = ?", tid); },
     /** Liefert die Lektion oder lässt sie im Hintergrund schreiben. Mit again wird sie neu geschrieben. */
     lesson(cid: string, again = false) {
       concept(cid); const old = lessonOf(cid);
@@ -324,10 +371,10 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       void writeLesson(cid); return lessonOf(cid)!;
     },
     /** Nach der Lektion: neues Gespräch, das mit der Frage aus der Lektion beginnt. */
-    practice(cid: string) {
+    practice(cid: string, ask = false) {
       const c = concept(cid), l = lessonOf(cid)?.lesson; if (!l) throw new AppError(409, "Zu diesem Konzept gibt es noch keine Lektion.");
       if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch.");
-      const x = startAfterLesson(l.frage, c.last_seen); saveChat(cid, x); return x;
+      const x = startAfterLesson(l.frage, c.last_seen, ask); saveChat(cid, x); return x;
     },
 
     /** Schlägt für ein Thema Stufen und Voraussetzungen vor. Gespeichert wird nichts, das bestätigt der Mensch. */
@@ -350,17 +397,17 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const c = concept(cid), p = profile(c.profile), chat = chatOf(c);
       if (chat.msgs.some((m) => m.id === x.id)) return chat;
       if (!o.ai) throw new AppError(503, "Der Tutor braucht eine KI. Bitte OpenClaw verbinden.");
-      if (chat.phase === "fertig") throw new AppError(409, "Dieses Gespräch ist beendet.");
       if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch.");
       talking.add(cid);
       try {
-        const known = knownTo(c), l = lessonOf(cid)?.lesson;
-        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        const known = knownTo(c), l = lessonOf(cid)?.lesson, ziel = topicFor(c)?.ziel;
+        const thema = concepts(c.profile).filter((y) => y.id !== cid && y.type !== "journal" && y.path === c.path).slice(0, 20).map((y) => ({ titel: y.title, stand: statusOf(y, p.rules), notiz: chat.phase === "fertig" ? y.body.slice(0, 300) : "" }));
+        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         return tx(db, () => {
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
-          if (a.verdict !== "anderes") { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
+          if (chat.phase !== "fertig" && a.verdict !== "anderes" && a.verdict !== "rueckfrage") { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
           if (m.error) noteError(cid, a.error || `Antwort „${x.text.slice(0, 60)}“ passte noch nicht.`, null);
           const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
           const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz", m.connect && "Verbindung in der Notiz"].filter(Boolean);
