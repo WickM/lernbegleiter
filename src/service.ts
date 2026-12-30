@@ -188,6 +188,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const topicReady = (tid: string, pid: string, r: z.output<typeof TopicPlan>) => {
     const xs = r.konzepte.map((k) => ({ title: k.titel, note: k.notiz, tier: k.stufe, baut_auf: k.baut_auf })), needs = needsByTitle(pid, xs);
     run("UPDATE topics SET status = 'fertig', path = ?, concepts = ?, sources = ?, message = '' WHERE id = ?", Input.tree.shape.path.parse(r.path), JSON.stringify(xs.map(({ baut_auf: _, ...y }) => ({ ...y, needs: needs.get(y.title) ?? [] }))), JSON.stringify(r.quellen), tid);
+    console.log(`Lernkonzept ${tid} fertig: ${xs.length} Vorschläge für „${r.path}“, wartet auf Bestätigung in der App.`);
   };
   const makeTopic = async (tid: string) => {
     const r = topicRow(tid), pid = r.profile as string;
@@ -359,6 +360,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     /** Nach dem Anlegen: Ziel und Quellen gelten ab jetzt für diesen Ordner. Die Vorschläge haben ausgedient. */
     topicDone(tid: string, x: z.output<typeof Input.topicDone>) {
       if (!["fertig", "angelegt"].includes(topicRow(tid).status)) throw new AppError(409, "Dieses Lernkonzept ist noch nicht fertig.");
+      const r = topicRow(tid), n = concepts(r.profile as string).filter((c) => inPath(c, x.path)).length;
+      (n ? console.log : console.warn)(`Lernkonzept ${tid} angelegt in „${x.path}“: ${n} Konzepte im Ordner${n ? "" : " – keine angekommen"}.`);
       run("UPDATE topics SET status = 'angelegt', path = ?, concepts = '[]' WHERE id = ?", x.path, tid); return toTopic(topicRow(tid));
     },
     deleteTopic(tid: string) { topicRow(tid); run("DELETE FROM topics WHERE id = ?", tid); },

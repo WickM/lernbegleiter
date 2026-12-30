@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.1
+- **Protokoll:** Jede Änderung über App oder MCP und jeder Fehler steht jetzt mit Methode, Pfad, Status, Dauer und Fehlertext im Add-on-Protokoll, ohne Inhalte. Abgebrochene Anfragen werden gemeldet.
+- **Lernkonzepte nachvollziehbar:** Das Protokoll meldet, wann ein Lernkonzept fertig ist und wie viele Konzepte beim Bestätigen wirklich im Ordner liegen. Liegt dort keines, steht eine Warnung im Protokoll.
 ## 0.6.0
 Lernen steht im Mittelpunkt, Quiz und Test treten zurück.
 - **Lern-Chat in der Mitte:** Ein Konzept öffnet sich im Hauptbereich im Lern-Chat, die Notiz liegt einen Klick daneben. „Bring es mir bei“ zeigt die Lektion direkt im Gespräch. Am Computer stehen rechts Lernstand, Voraussetzungen und die zugeklappte Notiz, am Handy sind es die Reiter „Lernen“, „Notiz“ und „Mehr“.

@@ -113,8 +113,8 @@ export function apiRouter(service: Service, cfg: Config) {
 
 export function errorHandler(e: unknown, _q: Request, s: Response, next: NextFunction) {
   if (s.headersSent) return next(e);
-  if (e instanceof AppError) return void s.status(e.status).json({ fehler: e.message });
-  if (e instanceof z.ZodError) return void s.status(400).json({ fehler: e.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ` : "") + i.message).join(" ") });
+  if (e instanceof AppError) { s.locals.fehler = e.message; return void s.status(e.status).json({ fehler: e.message }); }
+  if (e instanceof z.ZodError) { const m = e.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ` : "") + i.message).join(" "); s.locals.fehler = m; return void s.status(400).json({ fehler: m }); }
   const status = (e as { status?: number }).status;
   if (status && status < 500) return void s.status(status).json({ fehler: "Die Anfrage ist ungültig." });
   console.error(e); s.status(500).json({ fehler: "Interner Fehler." });
