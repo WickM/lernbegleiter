@@ -8,12 +8,13 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
 import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Lernweg, Lernpfad, Lektion, OrdnenDialog, toItems, fromItems, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
 /* ───────────────────────── 2 Grundlagen ───────────────────────── */
 
-const note = (ref) => ({ id: "note:" + ref, kind: "note", ref });
+// view: "lernen" zeigt den Lern-Chat, "notiz" die Notiz. Ohne Angabe gilt der Lern-Chat.
+const note = (ref, view = "notiz") => ({ id: "note:" + ref, kind: "note", ref, view });
 
 /* ───────────────────────── 3 Lernplan ───────────────────────── */
 
@@ -24,7 +25,7 @@ const planSteps = (p) => Object.values(p.plans || {}).flatMap((pl) => pl.items.m
 
 const openTab = (p, tab, paneIndex = p.focus) => {
   const panes = p.panes.map((pane, i) => i !== paneIndex ? pane
-    : { tabs: pane.tabs.some((t) => t.id === tab.id) ? pane.tabs : [...pane.tabs, tab], active: tab.id });
+    : { tabs: pane.tabs.some((t) => t.id === tab.id) ? pane.tabs.map((t) => (t.id === tab.id ? { ...t, ...tab } : t)) : [...pane.tabs, tab], active: tab.id });
   return { ...p, panes, focus: paneIndex, last: tab.kind === "note" && p.concepts[tab.ref]?.type === "concept" ? tab.ref : p.last };
 };
 
@@ -108,7 +109,7 @@ function reducer(s, a) {
 /* 6.1 Linke Seite: Assistent und Dateibaum */
 const { Assistant } = assistent({ useApp, Icon });
 function Sidebar() {
-  const { s, p, dispatch, openNote, open, setDialog, due, onLogout, side, setSide } = useApp();
+  const { s, p, dispatch, openLearn, open, setDialog, due, onLogout, side, setSide } = useApp();
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(false);
   const all = Object.values(p.concepts);
@@ -131,7 +132,7 @@ function Sidebar() {
     else if (e.key === "ArrowUp") items[i - 1]?.focus();
     else if (e.target.dataset.path) dispatch({ type: "folder", path: e.target.dataset.path, value: e.key === "ArrowLeft" });
   };
-  const File = (c, depth) => <button type="button" key={c.id} data-tree="1" className={active === "note:" + c.id ? "row on" : "row"} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => openNote(c.id)}>
+  const File = (c, depth) => <button type="button" key={c.id} data-tree="1" className={active === "note:" + c.id ? "row on" : "row"} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => openLearn(c.id)}>
     {c.type === "journal" ? <Icon n="book" size={14} /> : <Dot c={c} />}<span className="name">{c.id}<i>.md</i></span>
     {c.type !== "journal" && <span className="tn val">{num(c.mastery)}</span>}
   </button>;
@@ -168,7 +169,7 @@ function Sidebar() {
     <div className="scroll" onKeyDown={onKey}>
       {!q && <div className="faellig">
         <h3>Heute fällig<span>{due.length}</span></h3>
-        {due.length ? <>{due.map((c) => <button type="button" data-tree="1" className="row" key={c.id} onClick={() => openNote(c.id)}><Dot c={c} /><span className="name">{c.id}</span><span className="val">{relDay(c.due)}</span></button>)}
+        {due.length ? <>{due.map((c) => <button type="button" data-tree="1" className="row" key={c.id} onClick={() => openLearn(c.id)}><Dot c={c} /><span className="name">{c.id}</span><span className="val">{relDay(c.due)}</span></button>)}
           <div className="paarbtn"><button type="button" className="btn klein" onClick={() => open("quiz", "due")}>Wiederholen</button><button type="button" className="btn still klein" onClick={() => open("cards", "due")}>Karten</button></div></> : <p className="muted">Nichts fällig. Du bist auf dem Stand.</p>}
       </div>}
       <h3>Dateien</h3>
@@ -179,8 +180,8 @@ function Sidebar() {
 }
 
 /* 6.2 Notiz */
-function NoteView({ id }) {
-  const { p, dispatch, open, openTutor, startSession } = useApp();
+function NoteView({ id, view = "lernen" }) {
+  const { p, dispatch, open, openNote, openLearn } = useApp();
   const c = p.concepts[id];
   const [edit, setEdit] = useState(false);
   useEffect(() => {
@@ -188,18 +189,18 @@ function NoteView({ id }) {
     window.addEventListener("lb-edit", h); return () => window.removeEventListener("lb-edit", h);
   }, [id]);
   if (!c) return <Empty />;
-  const journal = c.type === "journal";
+  const journal = c.type === "journal", learn = !journal && view === "lernen";
   const patch = (x) => dispatch({ type: "patchConcept", id, patch: x });
-  return <div className="note">
-    <div className="notebar"><span className="pfad">{c.folder.replace(/\//g, " / ")}</span>
-      <button type="button" className="umschalt" aria-pressed={edit} title="Strg/Cmd + E" onClick={() => setEdit(!edit)}><Icon n={edit ? "read" : "edit"} size={16} />{edit ? "Lesen" : "Bearbeiten"}</button></div>
+  const bar = <div className="notebar"><span className="pfad">{c.folder.replace(/\//g, " / ")}</span>
+      {!journal && <div className="ansicht" role="group" aria-label="Ansicht"><button type="button" aria-pressed={learn} onClick={() => openLearn(id)}>Lernen</button><button type="button" aria-pressed={!learn} onClick={() => openNote(id)}>Notiz</button></div>}
+      {!learn &&       <button type="button" className="umschalt" aria-pressed={edit} title="Strg/Cmd + E" onClick={() => setEdit(!edit)}><Icon n={edit ? "read" : "edit"} size={16} />{edit ? "Lesen" : "Bearbeiten"}</button>}</div>;
+  if (learn) return <div className="lernen-mitte">{bar}<Chat id={id} key={id} /></div>;
+  return <div className="note">{bar}
     <article className="blatt">
       <h1>{c.id}</h1>
       {!journal && <Properties c={c} />}
       {!journal && !edit && <div className="aktionen">
-        <button type="button" className="btn" onClick={() => startSession(id)}>Lernen</button>
-        <button type="button" className="btn still" onClick={() => open("lektion", id)}>Lektion lesen</button>
-        <button type="button" className="btn still" onClick={() => openTutor(id)}>Tutor</button>
+        <button type="button" className="btn" onClick={() => openLearn(id)}>Lernen</button>
         <button type="button" className="btn still" onClick={() => open("quiz", "note:" + id)}>Quiz dazu</button>
         <button type="button" className="btn still" onClick={() => open("cards", "note:" + id)}>Karteikarten</button>
       </div>}
@@ -216,7 +217,7 @@ function NoteView({ id }) {
 
 /* 6.3 Tutor-Chat */
 function Chat({ id, embedded, onDone, onQuiz }) {
-  const { p, dispatch, open, startSession } = useApp();
+  const { p, dispatch, open, openTutor } = useApp();
   const c = p.concepts[id];
   const chat = chatOf(p, c);
   const [text, setText] = useState("");
@@ -224,10 +225,13 @@ function Chat({ id, embedded, onDone, onQuiz }) {
   const unsent = p.unsent[id];
   useEffect(() => { if (!unsent) return; setText((t) => t || unsent); const { [id]: _, ...rest } = p.unsent; dispatch({ type: "patchProfile", patch: { unsent: rest } }); }, [unsent]);
   const log = useRef(null);
+  const [lesson, setLesson] = useState(false), begin = atStart(p, chat);
+  useBottom(log, !lesson);
   useLayoutEffect(() => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; }, [chat.msgs.length, chat.typing, id]);
   const submit = (t) => { if (!t.trim() || chat.typing || chat.phase === "fertig") return; dispatch({ type: "userMsg", id, text: t.trim() }); setText(""); };
-  const chips = chat.phase === "leiter" ? ["Gib mir einen Hinweis.", "Weiß ich nicht."] : chat.phase === "vorwissen" ? ["Erklär es mir zuerst."] : chat.phase === "verknuepfen" ? ["Mir fällt nichts ein."] : [];
-  const then = nextUp(p).find((x) => x.id !== id);
+  const chips = chat.phase === "leiter" ? ["Gib mir einen Hinweis.", "Weiß ich nicht."] : chat.phase === "verknuepfen" ? ["Mir fällt nichts ein."] : [];
+  // Erst im selben Thema weiter, dann im übrigen Lernweg.
+  const then = [...nextUp(p, c.folder), ...nextUp(p)].find((x) => x.id !== id);
   const flash = flashOf(c, "mastery");
   return <section className={embedded ? "chat embed" : "chat"} aria-label={`Tutor zu ${id}`}>
     <div className="chatkopf">
@@ -236,20 +240,23 @@ function Chat({ id, embedded, onDone, onQuiz }) {
         {chat.msgs.length > 1 && !chat.typing && <button type="button" onClick={() => dispatch({ type: "resetChat", id })}><Icon n="reset" size={15} />Neu beginnen</button>}
       </div>
     </div>
-    <Ladder chat={chat} />
-    <div className="log" ref={log} role="log" aria-live="polite" tabIndex={0} aria-label="Gesprächsverlauf">
+    {!begin && <Ladder chat={chat} />}
+    <div className={begin ? "log anfang" : "log"} ref={log} role="log" aria-live="polite" tabIndex={0} aria-label="Gesprächsverlauf">
+      {chat.msgs[0]?.tag === "Selbst probieren" && <Nachlesen id={id} />}
       {chat.msgs.map((m) => m.who === "s" ? <p className="sys" key={m.id}>{m.text}</p> : <div className={"msg " + m.who} key={m.id}>
         {(m.rung !== undefined || m.tag) && <span className="stufe">{m.rung !== undefined ? RUNGS[m.rung] : m.tag}</span>}
         <p>{m.text}</p>
       </div>)}
+      {begin && lesson && <Lektion id={id} onDone={() => setLesson(false)} />}
+      {begin && !lesson && <div className="beibringen"><button type="button" className="btn gross" onClick={() => setLesson(true)}>Bring es mir bei</button><p className="muted">Oder schreib unten, was du schon weißt.</p></div>}
       {chat.typing && <div className="msg t tippt" aria-label="Tutor schreibt"><i /><i /><i /></div>}
       {chat.phase === "fertig" && <div className="ende">
         {onDone ? <><button type="button" className="btn" onClick={onDone}>Einheit abschließen</button><button type="button" className="btn still" onClick={onQuiz}>Noch ein Kurzquiz</button></>
-          : <>{then && <button type="button" className="btn" onClick={() => startSession(then.id)}>Weiter mit {then.id}</button>}<button type="button" className="btn still" onClick={() => open("quiz", "note:" + id)}>Kurzquiz dazu</button></>}
+          : <>{then && <button type="button" className="btn" onClick={() => openTutor(then.id)}>Weiter mit {then.id}</button>}<button type="button" className="btn still" onClick={() => open("quiz", "note:" + id)}>Kurzquiz dazu</button></>}
       </div>}
     </div>
     {chat.phase !== "fertig" && !p.ai && <div className="eingabe"><p className="hinweis">Der Tutor braucht die KI, und sie ist gerade nicht verbunden. Quiz und Karteikarten gehen auch ohne sie.</p></div>}
-    {chat.phase !== "fertig" && p.ai && <div className="eingabe">
+    {chat.phase !== "fertig" && p.ai && !(begin && lesson) && <div className="eingabe">
       {chips.length > 0 && <div className="chips" role="group" aria-label="Schnelle Antworten">{chips.map((x) => <button type="button" key={x} disabled={chat.typing} onClick={() => submit(x)}>{x}</button>)}</div>}
       <form onSubmit={(e) => { e.preventDefault(); submit(text); }}>
         <textarea rows={2} value={text} placeholder="Deine Antwort" aria-label="Deine Antwort an den Tutor" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(text); } }} />
@@ -259,29 +266,31 @@ function Chat({ id, embedded, onDone, onQuiz }) {
   </section>;
 }
 
+/** Rechts: Lernstand und Verknüpfungen. Die Notiz ist zugeklappt, damit sie beim Lernen nichts verrät. */
 function RightPanel() {
-  const { p, tab, openNote, dispatch } = useApp();
+  const { p, tab, openNote, openLearn, dispatch } = useApp();
   const id = tab?.kind === "note" && p.concepts[tab.ref]?.type === "concept" ? tab.ref : tab?.kind === "session" ? tab.ref || p.last : p.last;
   const c = p.concepts[id];
-  if (!c) return <aside className="side right" aria-label="Tutor"><div className="pad"><h3>Tutor</h3><p className="muted">Sobald du ein Konzept öffnest, beginnt hier das Gespräch.</p></div></aside>;
+  const quiet = ["quiz", "test", "cards"].includes(tab?.kind);
+  if (quiet) return <aside className="side right" aria-label="Details"><div className="pad ruhe"><h3>Tutor</h3><p>{tab.kind === "quiz" ? "Im Quiz hält sich der Tutor zurück. Eine Rückmeldung bekommst du direkt nach jeder Antwort." : tab.kind === "test" ? "Im Test hilft der Tutor nicht. Danach kannst du schwache Konzepte mit ihm üben." : "Bei den Karten hält sich der Tutor zurück. Versuch dich erst selbst zu erinnern."}</p></div></aside>;
+  if (!c) return <aside className="side right" aria-label="Details"><div className="pad"><h3>Details</h3><p className="muted">Sobald du ein Konzept lernst, siehst du hier deinen Stand und die Verknüpfungen.</p></div></aside>;
   const back = Object.values(p.concepts).filter((x) => x.id !== c.id && linksOf(x).includes(c.id));
   const link = (x) => <button type="button" className="row" key={x} onClick={() => p.concepts[x] && openNote(x)}>{p.concepts[x] && p.concepts[x].type !== "journal" ? <Dot c={p.concepts[x]} /> : <Icon n="file" size={14} />}<span className="name">{x}</span></button>;
-  const quiet = ["quiz", "test", "cards"].includes(tab?.kind);
-  return <aside className="side right" aria-label="Tutor und Kontext">
-    {quiet ? <div className="pad ruhe"><h3>Tutor</h3><p>{tab.kind === "quiz" ? "Im Quiz hält sich der Tutor zurück. Eine Rückmeldung bekommst du direkt nach jeder Antwort." : tab.kind === "test" ? "Im Test hilft der Tutor nicht. Danach kannst du schwache Konzepte mit ihm üben." : "Bei den Karten hält sich der Tutor zurück. Versuch dich erst selbst zu erinnern."}</p></div>
-      : tab?.kind === "session" ? <div className="pad ruhe"><h3>{c.id}</h3><p className="muted">Der Tutor ist gerade in der Lerneinheit. Hier siehst du, wie sich das Konzept verändert.</p><Properties c={c} compact /></div>
-      : <Chat id={c.id} key={p.id + c.id} />}
-    {!quiet && <div className="kontext">
+  const reading = tab?.kind === "note" && tab.ref === id && tab.view === "notiz";
+  return <aside className="side right" aria-label="Details">
+    <div className="pad ruhe details"><h3>{c.id}</h3>{reading ? <button type="button" className="btn" onClick={() => openLearn(id)}>Dazu lernen</button> : <Properties c={c} compact />}</div>
+    <div className="kontext ganz" key={p.id + c.id}>
+      {!reading && <details><summary>Notiz</summary><div className="notizrechts"><Markdown body={c.body} flash={flashOf(c, "body")} /></div></details>}
+      <details open={c.prereqs.length > 0}><summary>Voraussetzungen<span>{c.prereqs.length}</span></summary>{c.prereqs.map(link)}{!c.prereqs.length && <p className="muted">Keine. Du kannst direkt anfangen.</p>}</details>
       <details><summary>Backlinks<span>{back.length}</span></summary>{back.map((x) => link(x.id))}{!back.length && <p className="muted">Noch verweist keine Notiz hierher.</p>}</details>
-      <details><summary>Voraussetzungen<span>{c.prereqs.length}</span></summary>{c.prereqs.map(link)}{!c.prereqs.length && <p className="muted">Keine. Du kannst direkt anfangen.</p>}</details>
       <details><summary>Fehlerprotokoll<span>{c.errors.length}</span></summary>{c.errors.map((e, i) => <div className="fehler" key={i}><p>{e.text}</p><small>{relDay(e.when)}</small><button type="button" className="ibtn" aria-label="Eintrag entfernen" title="Eintrag entfernen" onClick={() => dispatch({ type: "patchConcept", id: c.id, patch: { errors: c.errors.filter((_, k) => k !== i) } })}><Icon n="x" size={14} /></button></div>)}{!c.errors.length && <p className="muted">Noch keine Fehler notiert.</p>}</details>
-    </div>}
+    </div>
   </aside>;
 }
 
 /* 6.4 Graph */
 function GraphView() {
-  const { p, openNote, askCreate } = useApp();
+  const { p, openLearn, askCreate } = useApp();
   const [offen, setOffen] = useState(true);
   const [hover, setHover] = useState(null);
   const [size, setSize] = useState({ w: 700, h: 500 });
@@ -312,7 +321,7 @@ function GraphView() {
     d.far = true; d.x = e.clientX; d.y = e.clientY;
     if (d.id) setMoved((m) => ({ ...m, [d.id]: { x: pos[d.id].x + dx / z, y: pos[d.id].y + dy / z } })); else setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
   };
-  const go = (id) => p.concepts[id] ? openNote(id) : askCreate(id);
+  const go = (id) => p.concepts[id] ? openLearn(id) : askCreate(id);
   const up = () => { const d = drag.current; drag.current = null; if (d && d.id && !d.far) go(d.id); };
   return <div className="graph">
     <div className="graphbar"><span className="legende">{Object.values(STATUS).map((x) => <span key={x.label}><i style={{ background: x.color }} />{x.label}</span>)}</span>
@@ -337,7 +346,7 @@ function GraphView() {
 
 /* 6.5 Themen-Übersicht und Lernstand */
 function TopicView({ path }) {
-  const { p, openNote, open, startSession, setDialog } = useApp();
+  const { p, openLearn, open, openTutor, setDialog } = useApp();
   const cs = Object.values(p.concepts).filter((c) => inFolder(c, path));
   if (!cs.length) return <Empty />;
   const weak = [...cs].sort((a, b) => a.mastery - b.mastery).slice(0, 3);
@@ -348,10 +357,10 @@ function TopicView({ path }) {
     <div className="stand"><b className="tn">{Math.round(avg(cs) * 100)} %</b><p>{cs.filter(isSafe).length} von {cs.length} Konzepten sitzen. {cs.filter(isDue).length ? `${cs.filter(isDue).length} ${cs.filter(isDue).length === 1 ? "wartet" : "warten"} heute auf eine Wiederholung.` : "Heute ist nichts fällig."}</p></div>
     <div className="verteilung" role="img" aria-label={Object.keys(STATUS).map((k) => `${cs.filter((c) => statusOf(c) === k).length} ${k}`).join(", ")}>
       {Object.entries(STATUS).reverse().map(([k, v]) => { const n = cs.filter((c) => statusOf(c) === k).length; return n ? <span key={k} style={{ flex: n }}><i style={{ background: v.color }} />{n} {v.label}</span> : null; })}</div>
-    <div className="aktionen"><button type="button" className="btn" onClick={() => startSession((nextUp(p, path)[0] || weak[0]).id)}>Weiterlernen: {(nextUp(p, path)[0] || weak[0]).id}</button>{path && cs.length > 1 && <button type="button" className="btn still" onClick={() => setDialog({ kind: "ordnen", path })}>Thema ordnen</button>}{path && <button type="button" className="btn still" onClick={() => open("quiz", "topic:" + path)}>Quiz zu {topicOf(path)}</button>}{path && <button type="button" className="btn still" onClick={() => open("cards", "topic:" + path)}>Karteikarten</button>}{path && <button type="button" className="btn still" onClick={() => setDialog({ kind: "test", path })}>Test erstellen</button>}{folders.includes(path) && <button type="button" className="btn still" onClick={() => open("plan", path)}>Lernplan</button>}</div>
+    <div className="aktionen"><button type="button" className="btn" onClick={() => openTutor((nextUp(p, path)[0] || weak[0]).id)}>Weiterlernen: {(nextUp(p, path)[0] || weak[0]).id}</button>{path && cs.length > 1 && <button type="button" className="btn still" onClick={() => setDialog({ kind: "ordnen", path })}>Thema ordnen</button>}{path && <button type="button" className="btn still" onClick={() => open("quiz", "topic:" + path)}>Quiz zu {topicOf(path)}</button>}{path && <button type="button" className="btn still" onClick={() => open("cards", "topic:" + path)}>Karteikarten</button>}{path && <button type="button" className="btn still" onClick={() => setDialog({ kind: "test", path })}>Test erstellen</button>}{folders.includes(path) && <button type="button" className="btn still" onClick={() => open("plan", path)}>Lernplan</button>}</div>
     {folders.length > 1 && <section><h2>Teilgebiete</h2>{folders.map((f) => { const x = cs.filter((c) => c.folder === f); return <button type="button" className="zeile" key={f} onClick={() => open("topic", f)}><span className="name">{topicOf(f)}</span><Bar value={avg(x)} /><span className="tn">{num(avg(x))}</span></button>; })}</section>}
     {folders.map((f) => <section key={f}><h2>{folders.length > 1 ? `Lernpfad ${topicOf(f)}` : "Lernpfad"}</h2><Lernpfad cs={cs.filter((c) => c.folder === f)} /></section>)}
-    <section><h2>Am schwächsten</h2>{weak.map((c) => <button type="button" className="zeile" key={c.id} onClick={() => openNote(c.id)}><Dot c={c} /><span className="name">{c.id}<small>{c.errors[0]?.text || (c.last_seen === null ? "Noch nie geübt" : "Keine Fehler notiert")}</small></span><span className="muted">{relDay(c.due)}</span></button>)}</section>
+    <section><h2>Am schwächsten</h2>{weak.map((c) => <button type="button" className="zeile" key={c.id} onClick={() => openLearn(c.id)}><Dot c={c} /><span className="name">{c.id}<small>{c.errors[0]?.text || (c.last_seen === null ? "Noch nie geübt" : "Keine Fehler notiert")}</small></span><span className="muted">{relDay(c.due)}</span></button>)}</section>
   </div>;
 }
 
@@ -584,16 +593,10 @@ function Palette({ commands, onClose }) {
 
 /* ───────────────────────── 8 App ───────────────────────── */
 
-const tabTitle = (t) => t.kind === "lernweg" ? "Lernweg" : t.kind === "lektion" ? `Lektion: ${t.ref}` : t.kind === "note" ? t.ref : t.kind === "graph" ? "Graph" : t.kind === "topic" ? (t.ref ? topicOf(t.ref) : "Lernstand")
+const tabTitle = (t) => t.kind === "lernweg" ? "Lernweg" : t.kind === "note" ? t.ref : t.kind === "graph" ? "Graph" : t.kind === "topic" ? (t.ref ? topicOf(t.ref) : "Lernstand")
   : t.kind === "session" ? "Lerneinheit" : t.ref === "due" ? (t.kind === "cards" ? "Karten: fällig" : "Wiederholung") : t.kind === "test" ? `Test: ${topicOf(t.ref.split("|")[1]) || "Alle Themen"}` : t.kind === "plan" ? "Lernplan" : t.kind === "calendar" ? "Kalender"
   : `${t.kind === "cards" ? "Karten" : "Quiz"}: ${topicOf(t.ref.replace(/^(note|topic):/, ""))}`;
-const TAB_ICON = { lernweg: "book", lektion: "read", note: "file", graph: "graph", topic: "list", session: "book", quiz: "quiz", test: "quiz", cards: "cards", plan: "clock", calendar: "kal" };
-
-/** Eine Lektion zum Nachlesen. Danach fragt der Tutor in der rechten Leiste. */
-function LessonTab({ id, tabId }) {
-  const { p, close, showTutor } = useApp();
-  return p.concepts[id] ? <Lektion id={id} onDone={() => { close(tabId); showTutor(id); }} /> : <Empty />;
-}
+const TAB_ICON = { lernweg: "book", note: "file", graph: "graph", topic: "list", session: "book", quiz: "quiz", test: "quiz", cards: "cards", plan: "clock", calendar: "kal" };
 
 function Pane({ index }) {
   const { p, dispatch } = useApp();
@@ -619,7 +622,7 @@ function Pane({ index }) {
     </div>
     {/* Alle Tabs bleiben eingehängt, damit Quiz und Lerneinheit ihren Stand behalten. */}
     {pane.tabs.map((t) => <div className="inhalt" role="tabpanel" aria-label={tabTitle(t)} key={p.id + t.id} hidden={t.id !== pane.active}>
-      {t.kind === "note" ? <NoteView id={t.ref} /> : t.kind === "lernweg" ? <div className="blatt"><Lernweg /></div> : t.kind === "lektion" ? <LessonTab id={t.ref} tabId={t.id} /> : t.kind === "graph" ? <GraphView /> : t.kind === "topic" ? <TopicView path={t.ref} /> : t.kind === "session" ? <Session target={t.ref} tabId={t.id} /> : t.kind === "test" ? <TestView id={t.ref} /> : t.kind === "cards" ? <CardsView refId={t.ref} /> : t.kind === "plan" ? <PlanView key={t.ref} preset={t.ref} /> : t.kind === "calendar" ? <CalendarView /> : <Quiz refId={t.ref} />}
+      {t.kind === "note" ? <NoteView id={t.ref} view={t.view} /> : t.kind === "lernweg" ? <div className="blatt"><Lernweg /></div> : t.kind === "graph" ? <GraphView /> : t.kind === "topic" ? <TopicView path={t.ref} /> : t.kind === "session" ? <Session target={t.ref} tabId={t.id} /> : t.kind === "test" ? <TestView id={t.ref} /> : t.kind === "cards" ? <CardsView refId={t.ref} /> : t.kind === "plan" ? <PlanView key={t.ref} preset={t.ref} /> : t.kind === "calendar" ? <CalendarView /> : <Quiz refId={t.ref} />}
     </div>)}
     {!pane.tabs.length && <div className="inhalt" onDragOver={(e) => { if (e.dataTransfer.types.includes("application/x-lb-tab")) e.preventDefault(); }}
       onDrop={(e) => { const d = e.dataTransfer.getData("application/x-lb-tab"); if (!d) return; e.preventDefault(); const x = JSON.parse(d); dispatch({ type: "moveTab", from: x.from, id: x.id, to: index }); }}><div className="blatt"><Lernweg /></div></div>}
@@ -633,7 +636,7 @@ export default function Desktop({ start, onError, onLogout }) {
   const [palette, setPalette] = useState(false);
   const [side, setSide] = useState("dateien");
   const [left, setLeft] = useState(() => window.innerWidth >= 1100);
-  const [right, setRight] = useState(() => window.innerWidth >= 700);
+  const [right, setRight] = useState(() => window.innerWidth >= 1100);
   const p = s.profiles[s.active];
   applyRules(p);
   const due = Object.values(p.concepts).filter(isDue).sort((a, b) => a.due - b.due);
@@ -643,16 +646,20 @@ export default function Desktop({ start, onError, onLogout }) {
 
   useEffect(() => {
     const a = window.matchMedia("(min-width:1100px)"), b = window.matchMedia("(min-width:700px)");
-    const f = () => { setLeft(a.matches); setRight(b.matches); };
+    const f = () => { setLeft(a.matches); setRight(a.matches && b.matches); };
     a.addEventListener("change", f); b.addEventListener("change", f);
     return () => { a.removeEventListener("change", f); b.removeEventListener("change", f); };
   }, []);
 
   const drawer = () => { if (window.innerWidth < 1100) setLeft(false); if (window.innerWidth < 700) setRight(false); };
   const open = (kind, ref = "") => { drawer(); dispatch({ type: "open", tab: { id: `${kind}:${ref}`, kind, ref } }); };
-  const openNote = (id) => open("note", id);
-  const showTutor = (id) => { openNote(id); setRight(true); setTimeout(() => document.querySelector(".side.right .eingabe textarea")?.focus({ preventScroll: true }), 60); };
-  const openTutor = (id) => { if (p.chats[id]?.phase === "fertig") dispatch({ type: "resetChat", id }); showTutor(id); };
+  const show = (id, view) => { drawer(); dispatch({ type: "open", tab: note(id, view) }); };
+  const openNote = (id) => show(id, "notiz");
+  /** Öffnet den Lern-Chat in der Mitte und lässt das Gespräch, wie es ist. */
+  const openLearn = (id) => { show(id, "lernen"); if (matchMedia("(pointer:fine)").matches) setTimeout(() => document.querySelector(".pane.fokus .inhalt:not([hidden]) .eingabe textarea, .mitte:not(.geteilt) .inhalt:not([hidden]) .eingabe textarea")?.focus({ preventScroll: true }), 60); };
+  const openTutor = (id) => { if (p.chats[id]?.phase === "fertig") dispatch({ type: "resetChat", id }); openLearn(id); };
+  /** Weiter im Lernweg, ohne Ziel mit dem, was als Nächstes dran ist. */
+  const learnNext = () => { const c = nextUp(p)[0]; if (c) openTutor(c.id); else setDialog({ kind: "topic" }); };
   const startSession = (id) => {
     const cs = Object.values(p.concepts).filter((c) => c.type !== "journal");
     const target = id || nextUp(p)[0]?.id || [...cs].sort((a, b) => a.mastery - b.mastery)[0]?.id;
@@ -660,7 +667,7 @@ export default function Desktop({ start, onError, onLogout }) {
   };
   const createTest = (cfg) => { const id = `${uid()}|${cfg.path}`; dispatch({ type: "patchProfile", patch: { tests: { ...p.tests, [id]: cfg } } }); open("test", id); };
   // Schritt aus einem Lernplan öffnen
-  const planGo = (x) => { const path = x.path || p.concepts[x.cid]?.folder; if (x.kind === "lernen") startSession(x.cid); else if (x.kind === "karten") open("cards", "note:" + x.cid); else if (x.kind === "quiz") open("quiz", "note:" + x.cid); else createTest({ path, cids: x.cids, types: Object.keys(TYPES), n: 8, min: 10, feedback: "ende" }); };
+  const planGo = (x) => { const path = x.path || p.concepts[x.cid]?.folder; if (x.kind === "lernen") openTutor(x.cid); else if (x.kind === "karten") open("cards", "note:" + x.cid); else if (x.kind === "quiz") open("quiz", "note:" + x.cid); else createTest({ path, cids: x.cids, types: Object.keys(TYPES), n: 8, min: 10, feedback: "ende" }); };
   // Ziel aus einem Vorschlag des Assistenten öffnen
   const openTarget = (x) => {
     const c = Object.values(p.concepts).find((y) => y.sid === x.cid), ref = c ? "note:" + c.id : "topic:" + x.path;
@@ -673,7 +680,8 @@ export default function Desktop({ start, onError, onLogout }) {
   const toggleTheme = () => dispatch({ type: "set", patch: { theme: s.theme === "dark" ? "light" : "dark" } });
   const editNote = () => tab?.kind === "note" && window.dispatchEvent(new CustomEvent("lb-edit", { detail: tab.ref }));
   const commands = [
-    { label: "Lernen: Lerneinheit starten", icon: "book", run: () => startSession() },
+    { label: "Lernen: weiter im Lernweg", icon: "book", run: learnNext },
+    { label: "Lerneinheit mit Rückblick starten", icon: "book", run: () => startSession() },
     { label: "Lernweg öffnen", alt: "start stamm ast blatt", icon: "book", run: () => open("lernweg") },
     { label: "Wiederholen: heute fällige Konzepte", icon: "clock", run: () => open("quiz", "due") },
     ...topics.map((t) => ({ label: `Quiz zu ${topicOf(t)}`, icon: "quiz", run: () => open("quiz", "topic:" + t) })),
@@ -694,7 +702,7 @@ export default function Desktop({ start, onError, onLogout }) {
     { label: "Einführung für ein neues Profil", alt: "onboarding", icon: "plus", run: () => setDialog({ kind: "onboarding", fresh: true }) },
     { label: "Lernregeln einstellen", alt: "mastery schwellen punkte einstellungen", icon: "list", run: () => setDialog({ kind: "rules" }) },
     { label: "Abmelden", icon: "x", run: onLogout },
-    ...Object.values(p.concepts).map((c) => ({ label: `${c.id}.md`, alt: c.folder, icon: "file", run: () => openNote(c.id) })),
+    ...Object.values(p.concepts).map((c) => ({ label: `${c.id}.md`, alt: c.folder, icon: "file", run: () => (c.type === "journal" ? openNote : openLearn)(c.id) })),
   ];
 
   const keys = useRef(null);
@@ -710,7 +718,7 @@ export default function Desktop({ start, onError, onLogout }) {
   };
   useEffect(() => { const f = (e) => keys.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
 
-  const app = { s, p, store, dispatch, due, tab, open, openNote, openTutor, showTutor, startSession, createTest, planGo, openTarget, onLogout, side, setSide, setDialog, setPalette,
+  const app = { s, p, store, dispatch, due, tab, open, openNote, openTutor, openLearn, startSession, createTest, planGo, openTarget, onLogout, side, setSide, setDialog, setPalette,
     askCreate: (name) => setDialog({ kind: "create", name }),
     close: (id) => { const k = p.panes.findIndex((x) => x.tabs.some((t) => t.id === (id || pane.active))); if (k >= 0) dispatch({ type: "close", pane: k, id: id || pane.active }); } };
   const endDialog = () => setDialog(null);
@@ -721,11 +729,11 @@ export default function Desktop({ start, onError, onLogout }) {
         <IconBtn n="left" label="Dateibaum ein- und ausblenden" aria-pressed={left} onClick={() => { setLeft(!left); if (window.innerWidth < 700) setRight(false); }} />
         <strong>Lernbegleiter</strong>
         <button type="button" className="palbtn" onClick={() => setPalette(true)}><Icon n="cmd" size={16} /><span>Befehle</span><kbd>Strg P</kbd></button>
-        <button type="button" className="lernen" onClick={() => startSession()}><Icon n="book" size={16} /><span>Lernen</span></button>
+        <button type="button" className="lernen" onClick={learnNext}><Icon n="book" size={16} /><span>Lernen</span></button>
         <IconBtn n="graph" label="Graph öffnen" onClick={() => open("graph")} />
         <IconBtn n="split" label={p.panes.length > 1 ? "Geteilte Ansicht schließen" : "Ansicht teilen"} aria-pressed={p.panes.length > 1} onClick={() => dispatch({ type: "split" })} />
         <IconBtn n={s.theme === "dark" ? "sun" : "moon"} label={s.theme === "dark" ? "Helles Design" : "Dunkles Design"} onClick={toggleTheme} />
-        <button type="button" className="ibtn tutorbtn" aria-pressed={right} title="Tutor ein- und ausblenden" onClick={() => { setRight(!right); if (window.innerWidth < 1100) setLeft(false); }}><Icon n="right" /><span>Tutor</span></button>
+        <button type="button" className="ibtn tutorbtn" aria-pressed={right} title="Lernstand und Verknüpfungen ein- und ausblenden" onClick={() => { setRight(!right); if (window.innerWidth < 1100) setLeft(false); }}><Icon n="right" /><span>Details</span></button>
       </header>
       <main className="koerper">
         {left && <><div className="decke links" onClick={() => setLeft(false)} /><Sidebar key={p.id} /></>}
@@ -736,7 +744,7 @@ export default function Desktop({ start, onError, onLogout }) {
       {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
       {dialog?.kind === "import" && <ImportDialog onClose={endDialog} />}
       {dialog?.kind === "ordnen" && <OrdnenDialog path={dialog.path} onClose={endDialog} />}
-      {dialog?.kind === "topic" && <TopicDialog onClose={endDialog} />}
+      {dialog?.kind === "topic" && <TopicDialog start={dialog.thema} onClose={endDialog} />}
       {dialog?.kind === "create" && <CreateDialog name={dialog.name} onClose={endDialog} />}
       {dialog?.kind === "event" && <EventDialog id={dialog.id} day={dialog.day} onClose={endDialog} />}
       {dialog?.kind === "test" && <TestDialog path={dialog.path} onClose={endDialog} />}

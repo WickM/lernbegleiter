@@ -12,9 +12,16 @@ html,body{margin:0;height:100%;background:#1e1e1e;color:#dcdcdc;font:16px/1.5 "I
 .lb .lernweg{margin:0!important;background:var(--seite);border-radius:14px;padding:18px;display:grid;gap:10px}
 .lb .lernweg h2{font-size:28px;line-height:1.15;margin:-4px 0 0;overflow-wrap:break-word}
 .lb .lwstand{display:flex;align-items:center;gap:8px;padding-bottom:4px}.lb .lwstand .bar{flex:1;max-width:none;margin:0}
-.lb .btn.gross{width:100%}.lb .neuesthema{margin-top:12px}
+.lb .btn.gross{width:100%}.lb .neuesthema{margin-top:16px;display:flex;align-items:flex-end;gap:8px}.lb .neuesthema label{flex:1;min-width:0}
 .lb .pfadstufe+.pfadstufe{margin-top:16px}.lb .pfadstufe h3{font-size:14px;font-weight:600;color:var(--leise);margin:0 0 4px;padding:0}
 .lb .stufenwahl{flex:none;width:auto;min-width:0;max-width:124px}
 .lb .ordnen{list-style:none;padding:0;margin:12px 0;display:grid;gap:10px}.lb .ordnen li{display:flex;align-items:center;justify-content:space-between;gap:12px}.lb .ordnen span{min-width:0;overflow-wrap:break-word}.lb .ordnen small{display:block}
 .lb .lektion section p{white-space:pre-line}.lb .lektion .merksatz{background:var(--seite);border-radius:10px;padding:14px 16px}.lb .lektion .aktionen{margin-top:24px}.lb .lektion>.muted{margin-top:16px}
 .lb .ende{display:flex;flex-wrap:wrap;gap:8px}
+.lb .lernen-mitte{height:100%;display:flex;flex-direction:column}.lb .lernen-mitte .chat{width:100%;max-width:820px;margin:0 auto;font-size:var(--fs)}
+.lb .ansicht{display:flex;flex:none;gap:2px;margin-left:auto;padding:3px;border-radius:8px;background:var(--leiste)}.lb .ansicht button{padding:4px 14px;border-radius:6px;color:var(--leise)}.lb .ansicht [aria-pressed=true]{background:var(--knopf);color:var(--aufknopf)}
+.lb .beibringen{display:grid;gap:8px;margin:12px 0;max-width:420px}
+.lb .log .lektion{padding:16px;margin:0;width:100%;max-width:none;border:1px solid var(--linie);border-radius:12px}
+.lb .nachlesen{margin-bottom:8px;flex:none}.lb .nachlesen summary{color:var(--leise);cursor:pointer}.lb .nachlesen .lektion{margin-top:8px}
+.lb .log.anfang>:last-child{margin-bottom:auto}
+.lb .ruhe.details{flex:none}.lb .kontext.ganz{max-height:none;flex:1}.lb .notizrechts{padding:4px 12px 12px}

@@ -302,19 +302,20 @@ export const nextUp = (p, path = "") => p.next.map((t) => p.concepts[t]).filter(
 
 /** Der Lernweg: ein Konzept im Mittelpunkt, dann was danach kommt und was noch wartet. */
 export function Lernweg() {
-  const { p, startSession, openTutor, openNote, open, setDialog } = useApp();
+  const { p, startSession, openTutor, openLearn, open, setDialog } = useApp();
+  const [thema, setThema] = useState("");
   const cs = Object.values(p.concepts).filter((c) => c.type !== "journal"), list = nextUp(p), [c, ...rest] = list;
   const waiting = cs.filter((x) => x.waits.length && !list.includes(x)).slice(0, 3);
-  const row = (x, text) => <button type="button" className="zeile" key={x.id} onClick={() => openNote(x.id)}><Dot c={x} /><span className="name">{x.id}<small>{text}</small></span><Icon n="chevron" size={16} /></button>;
+  const row = (x, text) => <button type="button" className="zeile" key={x.id} onClick={() => openLearn(x.id)}><Dot c={x} /><span className="name">{x.id}<small>{text}</small></span><Icon n="chevron" size={16} /></button>;
   const kind = (x) => [TIER[x.tier]?.label, topicOf(x.folder)].filter(Boolean).join(" · ");
   return <>
     {c ? <section className="lernweg"><small>{c.last_seen === null ? "Als Nächstes lernen" : "Hier geht es weiter"} · {kind(c)}</small><h2>{c.id}</h2>
       {TIER[c.tier] && <p>{TIER[c.tier].why}</p>}
       <div className="lwstand"><Dot c={c} /><span>{STATUS[statusOf(c)].label}</span><Bar c={c} /></div>
-      <button type="button" className="btn gross" onClick={() => startSession(c.id)}>Lernen, etwa {p.minutes} Min.</button>
-      <button type="button" className="btn still gross" onClick={() => openTutor(c.id)}>Nur mit dem Tutor sprechen</button></section>
+      <button type="button" className="btn gross" onClick={() => openTutor(c.id)}>Lernen</button>
+      <button type="button" className="btn still gross" onClick={() => startSession(c.id)}>Lerneinheit mit Rückblick, {p.minutes} Min.</button></section>
       : <section className="lernweg"><h2>{cs.length ? "Alles sitzt" : "Was möchtest du lernen?"}</h2><p>{cs.length ? "Wiederhole, was fällig ist, oder nimm dir ein neues Thema vor." : "Nenne ein Thema. Die App bereitet es in Stufen auf und bringt es dir Schritt für Schritt bei."}</p></section>}
-    <button type="button" className={c ? "btn still gross neuesthema" : "btn gross neuesthema"} onClick={() => setDialog({ kind: "topic" })}><Icon n="plus" />Neues Thema lernen</button>
+    <form className="neuesthema" onSubmit={(e) => { e.preventDefault(); setDialog({ kind: "topic", thema: thema.trim() }); setThema(""); }}><label>Etwas Neues lernen<input value={thema} maxLength={200} placeholder="Zum Beispiel: Wie entsteht ein Gewitter?" onChange={(e) => setThema(e.target.value)} /></label><button type="submit" className="btn" aria-label="Neues Thema lernen"><Icon n="plus" /></button></form>
     {rest.length > 0 && <section><h2>Danach</h2><div className="liste">{rest.slice(0, 3).map((x) => row(x, kind(x)))}</div></section>}
     {waiting.length > 0 && <section><h2>Kommt später</h2><div className="liste">{waiting.map((x) => row(x, `Zuerst: ${x.waits.join(", ")}`))}</div></section>}
     {cs.length > 0 && <button type="button" className="wl" onClick={() => open("topic", "")}>Alle Themen ansehen</button>}
@@ -323,9 +324,9 @@ export function Lernweg() {
 
 /** Lernpfad eines Ordners, nach Stamm, Ästen und Blättern gegliedert. */
 export function Lernpfad({ cs }) {
-  const { openNote } = useApp(), path = learningPath(cs);
+  const { openLearn } = useApp(), path = learningPath(cs);
   return ["stamm", "ast", "blatt", ""].map((t) => { const xs = path.filter((c) => (c.tier || "") === t); if (!xs.length) return null;
-    return <div className="pfadstufe" key={t}>{(t || xs.length < path.length) && <h3>{t ? TIER[t].many : "Noch nicht eingeordnet"}</h3>}<ol className="lernpfad">{xs.map((c) => <li key={c.id}><Dot c={c} size={18} /><button type="button" className="zeile" onClick={() => openNote(c.id)}><span className="name">{c.id}<small>{c.waits.length ? `zuerst ${c.waits.join(", ")}` : c.prereqs.length ? `baut auf ${c.prereqs.join(", ")}` : "du kannst direkt anfangen"}</small></span><Bar c={c} /><span className="tn">{num(c.mastery)}</span></button></li>)}</ol></div>; });
+    return <div className="pfadstufe" key={t}>{(t || xs.length < path.length) && <h3>{t ? TIER[t].many : "Noch nicht eingeordnet"}</h3>}<ol className="lernpfad">{xs.map((c) => <li key={c.id}><Dot c={c} size={18} /><button type="button" className="zeile" onClick={() => openLearn(c.id)}><span className="name">{c.id}<small>{c.waits.length ? `zuerst ${c.waits.join(", ")}` : c.prereqs.length ? `baut auf ${c.prereqs.join(", ")}` : "du kannst direkt anfangen"}</small></span><Bar c={c} /><span className="tn">{num(c.mastery)}</span></button></li>)}</ol></div>; });
 }
 
 /** Stufen eines vorhandenen Themas festlegen, von Hand oder mit einem Vorschlag der KI. */
@@ -346,10 +347,10 @@ export function OrdnenDialog({ path, onClose }) {
 }
 
 const LESSON = [["anknuepfen", "Das kennst du schon"], ["erklaerung", "Die Idee"], ["beispiel", "Ein Beispiel"], ["merksatz", "Zum Merken"]];
-/** Eine kurze Lektion, Abschnitt für Abschnitt. onDone folgt, sobald der Tutor mit der Frage daraus bereit ist. */
-export function Lektion({ id, onDone, onSkip }) {
+/** Eine kurze Lektion, Abschnitt für Abschnitt. onDone folgt, sobald der Tutor mit der Frage daraus bereit ist. Mit read nur zum Nachlesen. */
+export function Lektion({ id, onDone, onSkip, read }) {
   const { p, store } = useApp();
-  const [x, setX] = useState({ status: "wartet" }), [n, setN] = useState(1), [run, setRun] = useState(0), [msg, setMsg] = useState("");
+  const [x, setX] = useState({ status: "wartet" }), [n, setN] = useState(read ? LESSON.length : 1), [run, setRun] = useState(0), [msg, setMsg] = useState("");
   const neu = useRef(false), end = useRef(null);
   useEffect(() => { let on = true, t; setX({ status: "wartet" }); setMsg("");
     const go = async (fresh) => { try { const r = await store.lesson(id, fresh); if (!on) return; setX(r); if (r.status === "wartet") t = setTimeout(() => go(false), 2000); }
@@ -362,14 +363,26 @@ export function Lektion({ id, onDone, onSkip }) {
   if (x.status === "wartet") return <div className="blatt lektion"><h1>{id}</h1><p className="liest" role="status">Deine Lektion wird geschrieben und geprüft. Das kann ein, zwei Minuten dauern.<span className="lauf" /></p><div className="aktionen">{skip}</div></div>;
   if (x.status === "fehler") return <div className="blatt lektion"><h1>{id}</h1><p className="warnung" role="alert">{x.message}</p><div className="aktionen">{p.ai && <button type="button" className="btn" onClick={again}>Noch einmal versuchen</button>}{skip}</div></div>;
   const l = x.lesson, all = n >= LESSON.length;
-  return <div className="blatt lektion"><h1>{id}</h1>
+  return <div className="blatt lektion">{!read && <h1>{id}</h1>}
     {LESSON.slice(0, n).map(([k, title]) => <section key={k} className={k}><h2>{title}</h2>{l[k].split(/\n\s*\n/).map((s, i) => <p key={i}>{s}</p>)}</section>)}
     {all && l.unsicher && <p className="warnung">Bitte im Schulbuch nachsehen: {l.unsicher}</p>}
     {msg && <p className="warnung" role="alert">{msg}</p>}
-    <div className="aktionen" ref={end}>{all ? <button type="button" className="btn" onClick={practice}>Jetzt selbst probieren</button> : <button type="button" className="btn" onClick={() => setN(n + 1)}>Weiter</button>}
-      {all && <button type="button" className="btn still" onClick={again}>Anders erklären</button>}</div>
+    {!read && <div className="aktionen" ref={end}>{all ? <button type="button" className="btn" onClick={practice}>Jetzt selbst probieren</button> : <button type="button" className="btn" onClick={() => setN(n + 1)}>Weiter</button>}
+      {all && <button type="button" className="btn still" onClick={again}>Anders erklären</button>}</div>}
     {all && <p className="muted">Die KI hat diese Lektion geschrieben und einmal gegengeprüft. Steht im Schulbuch etwas anderes, gilt das Buch.</p>}
   </div>;
+}
+
+/** Ob das Gespräch noch ganz am Anfang steht. Dann bietet der Chat an, das Konzept zuerst beizubringen. */
+export const atStart = (p, chat) => p.ai && chat.phase === "vorwissen" && chat.msgs.length === 1 && !chat.typing;
+/** Die Lektion bleibt im Gespräch aufklappbar. Geladen wird sie erst beim Öffnen. */
+export function Nachlesen({ id }) {
+  const [on, setOn] = useState(false);
+  return <details className="nachlesen" onToggle={(e) => setOn(e.currentTarget.open)}><summary>Lektion nachlesen</summary>{on && <Lektion id={id} read />}</details>;
+}
+/** Hält das Gespräch unten, auch wenn die Ansicht verdeckt war oder die Tastatur aufgeht. */
+export function useBottom(ref, on) {
+  useEffect(() => { const el = ref.current; if (!el || !on) return; const o = new ResizeObserver(() => { el.scrollTop = el.scrollHeight; }); o.observe(el); return () => o.disconnect(); }, [on]);
 }
 
 /** Vorschlagsliste: umbenennen, abwählen, Ordner festlegen. Genutzt von Import und Neues Thema. */
@@ -387,15 +400,15 @@ export const validItems = (items, p) => items.filter((x, i) => x.on && x.name.tr
 export const cleanFolder = (f) => f.split("/").map((x) => x.trim()).filter(Boolean).join("/") || "Eingang";
 
 export function Created({ ids, folder, onClose }) {
-  const { startSession, openNote } = useApp();
+  const { openTutor, openNote } = useApp();
   return <><p>{ids.length === 1 ? "1 Konzept liegt" : `${ids.length} Konzepte liegen`} jetzt in „{folder}“. Gleich damit lernen?</p>
-    <div className="aktionen"><button type="button" className="btn" data-autofocus onClick={() => { onClose(); startSession(ids[0]); }}>Ja, mit {ids[0]} beginnen</button><button type="button" className="btn still" onClick={() => { onClose(); openNote(ids[0]); }}>Später, nur ansehen</button></div></>;
+    <div className="aktionen"><button type="button" className="btn" data-autofocus onClick={() => { onClose(); openTutor(ids[0]); }}>Ja, mit {ids[0]} beginnen</button><button type="button" className="btn still" onClick={() => { onClose(); openNote(ids[0]); }}>Später, nur ansehen</button></div></>;
 }
 
-export function TopicDialog({ onClose }) {
+export function TopicDialog({ onClose, start = "" }) {
   const { p, dispatch, store } = useApp();
   const tops = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder.split("/")[0]))];
-  const [thema, setThema] = useState("");
+  const [thema, setThema] = useState(start);
   const [fach, setFach] = useState("");
   const [ziel, setZiel] = useState(""), [vorwissen, setVorwissen] = useState("");
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState(""), [ki, setKi] = useState(false), gone = useRef(false);

@@ -1,6 +1,7 @@
 # Changelog
 ## 0.6.0
 Lernen steht im Mittelpunkt, Quiz und Test treten zurück.
+- **Lern-Chat in der Mitte:** Ein Konzept öffnet sich im Hauptbereich im Lern-Chat, die Notiz liegt einen Klick daneben. „Bring es mir bei“ zeigt die Lektion direkt im Gespräch. Am Computer stehen rechts Lernstand, Voraussetzungen und die zugeklappte Notiz, am Handy sind es die Reiter „Lernen“, „Notiz“ und „Mehr“.
 - **Neues Thema lernen:** Thema, Ziel und Vorwissen angeben. Die KI bereitet es als Wissensbaum auf: Stamm (Grundidee), Äste (große Teile), Blätter (Einzelheiten). Jeder Vorschlag lässt sich vor dem Anlegen ändern. Ohne KI bleibt der feste Weg in vier Schritten.
 - **Lektion je Konzept:** anknüpfen, Idee, Beispiel, Merksatz. Die KI schreibt sie und prüft sie in einem zweiten Durchlauf. Danach fragt der Tutor nach einem neuen Fall und hilft mit der Hilfe-Leiter.
 - **Verknüpfen:** Nach der eigenen Erklärung fragt der Tutor, woran das erinnert. Die Antwort steht als Verbindung in der Notiz, wenn möglich mit Link.
