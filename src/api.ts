@@ -60,6 +60,15 @@ export function apiRouter(service: Service, cfg: Config) {
   r.get("/profile/:id/lernstand", (q, s) => { s.json(service.progress(id(q), text(q.query.path))); });
 
   r.get("/profile/:id/konzepte", (q, s) => { s.json(service.concepts(id(q), { path: text(q.query.path), q: text(q.query.q) })); });
+  r.post("/profile/:id/ordnen", async (q, s) => { s.json(await service.suggestTree(id(q), Input.tree.parse(q.body).path)); });
+  r.post("/profile/:id/lernkonzepte", (q, s) => { s.status(202).json(service.orderTopic(id(q), Input.topic.parse(q.body))); });
+  r.get("/profile/:id/lernkonzepte", (q, s) => { s.json(service.topics(id(q))); });
+  r.post("/lernkonzepte/:id/ergebnis", (q, s) => { s.json(service.deliverTopic(id(q), q.body)); });
+  r.get("/lernkonzepte/:id", (q, s) => { s.json(service.topic(id(q))); });
+  r.post("/lernkonzepte/:id/angelegt", (q, s) => { s.json(service.topicDone(id(q), Input.topicDone.parse(q.body))); });
+  r.delete("/lernkonzepte/:id", (q, s) => { service.deleteTopic(id(q)); s.status(204).end(); });
+  r.post("/konzepte/:id/lektion", (q, s) => { s.json(service.lesson(id(q), z.object({ neu: z.boolean().default(false) }).parse(q.body ?? {}).neu)); });
+  r.post("/konzepte/:id/lektion/ueben", (q, s) => { s.json(service.practice(id(q), z.object({ frage: z.boolean().default(false) }).parse(q.body ?? {}).frage)); });
   r.post("/profile/:id/konzepte", (q, s) => { s.status(201).json(service.createConcept(id(q), Input.concept.parse(q.body))); });
   r.get("/konzepte/:id", (q, s) => { s.json(service.concept(id(q))); });
   r.patch("/konzepte/:id", (q, s) => { s.json(service.updateConcept(id(q), Input.conceptPatch.parse(q.body))); });

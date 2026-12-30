@@ -1,5 +1,5 @@
 name: Lernbegleiter
-version: "0.5.6"
+version: "0.6.0"
 slug: lernbegleiter
 description: Selbst gehostete Lern-App für die Familie (Web, REST, MCP für OpenClaw)
 url: https://github.com/WickM/lernbegleiter
@@ -29,9 +29,11 @@ schema:
   llm_token: password?
   llm_modell: str
   llm_zeitlimit_sek: int(10,600)
+  lernagent_modell: str?
   windmill_url: url?
   windmill_token: password?
   windmill_workspace: str
+  lernkonzept_flow: str?
   aufgaben_freigeben: bool
   beispieldaten: bool
   tz: str

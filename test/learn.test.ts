@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addDays, applyAnswer, buildPlan, DEFAULT_RULES, isDate, learningPath, today, type Memory } from "../src/learn.ts";
+import { addDays, applyAnswer, buildPlan, DEFAULT_RULES, isDate, learningPath, today, waitsFor, type Memory } from "../src/learn.ts";
 import { gradeTask, parseNumber, publicTask, TaskSchema, type Task } from "../src/tasks.ts";
 
 const fresh: Memory = { mastery: 0, ef: 2.5, reps: 0, interval: 0, due: null, last_seen: null };
@@ -71,4 +71,15 @@ test("FSRS: gut verlängert, nochmal holt zurück, leicht weiter als gut", async
   const later = review(good, gradeOf(1), good.due); assert.ok(later.scheduled_days > good.scheduled_days);
   const lapse = review(later, gradeOf(0, "nochmal"), later.due); assert.ok(lapse.scheduled_days < later.scheduled_days && lapse.scheduled_days <= 3 && lapse.lapses === 1);
   assert.equal(gradeOf(0.5), 2); assert.equal(gradeOf(1, "schwer"), 2);
+});
+
+test("Lernplan ohne Prüfung: kein Abschlusstest, der letzte Tag gehört dem Lernen", () => {
+  let n = 0; const p = buildPlan([{ ...fresh, id: "a", prereq: [] }], { start: "2027-01-04", end: "2027-01-04", minutes: 15, days: [true, true, true, true, true, true, true], exam: false, rules: DEFAULT_RULES, newId: () => String(n++) });
+  assert.deepEqual(p.items.map((x) => x.kind), ["lernen"]);
+});
+test("Wissensbaum: Reihenfolge je Ordner, Warten ohne Sackgasse", () => {
+  const c = (id: string, tier: "" | "stamm" | "ast" | "blatt", prereq: string[] = [], path = "x") => ({ ...fresh, id, tier, prereq, path });
+  assert.deepEqual(learningPath([c("b", "blatt"), c("a", "ast"), c("y", "stamm", [], "y"), c("s", "stamm")]).map((x) => x.id), ["s", "a", "b", "y"]);
+  const w = waitsFor([c("s", "stamm", ["b"]), c("b", "blatt"), c("m", "ast", ["n"]), c("n", "ast", ["m"])], DEFAULT_RULES);
+  assert.deepEqual([w.get("b"), w.get("s"), w.get("m"), w.get("n")], [[], ["b"], ["s"], ["s"]]);
 });

@@ -39,17 +39,17 @@ const UI_KEYS = Object.keys(emptyUi());
 function toProfile(x, old) {
   const title = Object.fromEntries(x.concepts.map((c) => [c.id, c.title])), names = (ids) => ids.map((i) => title[i]).filter(Boolean);
   const concepts = Object.fromEntries(x.concepts.map((c) => {
-    const n = { id: c.title, sid: c.id, type: c.type, folder: c.path || "Eingang", body: c.body, source: c.source, tags: c.tags, prereqs: names(c.prereq),
+    const n = { id: c.title, sid: c.id, type: c.type, folder: c.path || "Eingang", body: c.body, source: c.source, tags: c.tags, prereqs: names(c.prereq), tier: c.tier || "", waits: names(c.waits || []),
       mastery: c.mastery, ef: c.ef, reps: c.reps, interval: c.interval, due: offset(c.due, x.today), last_seen: offset(c.last_seen, x.today),
       errors: c.errors.map((e) => ({ id: e.id, text: e.text, when: offset(e.day, x.today) })), counts: c.counts, drafts: c.drafts || 0, working: c.working,
       photos: c.sourceId ? c.pages.map((k) => `api/quellen/${c.sourceId}/bilder/${k}`) : [], sourceId: c.sourceId, pages: c.pages, quiz: [], tutor: null };
     // Merkt sich, was sich geändert hat. Die Oberfläche hebt es kurz hervor.
     const o = old?.concepts[c.title]; n.flash = o?.flash;
-    if (o) { const keys = ["mastery", "due", "last_seen", "errors", "body"].filter((k) => JSON.stringify(o[k]) !== JSON.stringify(n[k])); if (keys.length) n.flash = { at: Date.now(), id: uid(), keys, delta: Math.round((n.mastery - o.mastery) * 100) / 100 }; }
+    if (o) { const keys = ["mastery", "due", "last_seen", "errors", "body", "tier"].filter((k) => JSON.stringify(o[k]) !== JSON.stringify(n[k])); if (keys.length) n.flash = { at: Date.now(), id: uid(), keys, delta: Math.round((n.mastery - o.mastery) * 100) / 100 }; }
     return [c.title, n];
   }));
   const ui = old || emptyUi();
-  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, streakInfo: x.streakInfo ?? { current: x.streak, best: x.streak, joker: true }, ranking: x.ranking ?? [], ai: x.ai, assistant: x.assistant, asking: old?.asking ?? null, concepts,
+  return { ...Object.fromEntries(UI_KEYS.map((k) => [k, ui[k]])), ...x.profile, streak: x.streak, streakInfo: x.streakInfo ?? { current: x.streak, best: x.streak, joker: true }, ranking: x.ranking ?? [], ai: x.ai, assistant: x.assistant, next: names(x.next || []), asking: old?.asking ?? null, topicBy: x.topicBy ?? "", topics: x.topics ?? [], concepts,
     events: x.events.map((e) => ({ ...e, day: offset(e.day, x.today), cids: names(e.cids) })),
     plans: Object.fromEntries(x.plans.map((p) => [p.id, { ...p, end: offset(p.end, x.today), cids: names(p.cids), items: p.items.map((s) => ({ ...s, day: offset(s.day, x.today), cid: s.cid && title[s.cid] })).filter((s) => s.cid !== undefined) }])),
     chats: Object.fromEntries(Object.entries(x.chats).filter(([id]) => title[id]).map(([id, c]) => [title[id], { ...c, typing: false }])) };
@@ -121,14 +121,14 @@ export function createStore(reducer, start, onError) {
       case "patchConcept": {
         const c = old.concepts[a.id]; if (!c?.sid) return;
         if (a.patch.errors) c.errors.filter((e) => e.id && !a.patch.errors.some((x) => x.id === e.id)).forEach((e) => enqueue(pid, () => api("DELETE", `/fehler/${e.id}`)));
-        const patch = pick(a.patch, ["body", "source", "tags"]); if (!Object.keys(patch).length) return;
+        const patch = pick(a.patch, ["body", "source", "tags", "tier"]); if (!Object.keys(patch).length) return;
         const d = drafts.get(c.sid); if (d) clearTimeout(d.timer);
         version++; drafts.set(c.sid, { pid, sid: c.sid, patch: { ...d?.patch, ...patch }, timer: setTimeout(flush, 900) });
         return;
       }
       case "addConcepts": return a.items.filter((c) => !old.concepts[c.id]).forEach((c) => {
         const sid = uid(); c = { ...c, sid }; setProfile(pid, (q) => ({ ...q, concepts: { ...q.concepts, [c.id]: { ...q.concepts[c.id], sid } } }));
-        enqueue(pid, () => api("POST", `/profile/${pid}/konzepte`, { id: sid, title: c.id, path: c.folder, body: c.body, source: c.source, tags: c.tags.map((t) => t.slice(0, 60)), prereq: sidOf(state.profiles[pid], c.prereqs), type: c.type, sourceId: c.sourceId ?? null, pages: c.pages ?? [], generate: c.type === "concept" }));
+        enqueue(pid, () => api("POST", `/profile/${pid}/konzepte`, { id: sid, title: c.id, path: c.folder, body: c.body, source: c.source, tags: c.tags.map((t) => t.slice(0, 60)), prereq: sidOf(state.profiles[pid], c.prereqs), tier: c.tier || "", type: c.type, sourceId: c.sourceId ?? null, pages: c.pages ?? [], generate: c.type === "concept" }));
       });
       case "event": { const e = a.event, known = old.events.some((x) => x.id === e.id);
         return enqueue(pid, () => (known ? api("PATCH", `/termine/${e.id}`, eventBody(p, e)) : api("POST", `/profile/${pid}/termine`, { id: e.id, ...eventBody(p, e) }))); }
@@ -180,6 +180,27 @@ export function createStore(reducer, start, onError) {
     reportTask: (id) => api("POST", `/aufgaben/${id}/melden`),
     async createTasks(title) { const p = state.profiles[state.active]; await chain; await api("POST", `/konzepte/${p.concepts[title].sid}/aufgaben/erzeugen`, {}); await refresh(); },
 
+    /* Lernen */
+    /** Gibt ein Lernkonzept in Auftrag. Es entsteht im Hintergrund und steht dann in p.topics. */
+    async orderTopic(x) { const pid = state.active, r = await api("POST", `/profile/${pid}/lernkonzepte`, { id: uid(), ...x }); version++; await quietly(pid); return r; },
+    /** Nach dem Anlegen der Konzepte: Ziel und Quellen gelten ab jetzt für diesen Ordner. */
+    async topicDone(id, path) { const pid = state.active; await chain; await api("POST", `/lernkonzepte/${id}/angelegt`, { path }); version++; await quietly(pid); },
+    async deleteTopic(id) { const pid = state.active; await api("DELETE", `/lernkonzepte/${id}`); version++; await quietly(pid); },
+    /** Stufen und Voraussetzungen für ein vorhandenes Thema vorschlagen lassen, nach Titel. */
+    async suggestTree(path) {
+      const p = state.profiles[state.active], title = Object.fromEntries(Object.values(p.concepts).map((c) => [c.sid, c.id]));
+      return (await api("POST", `/profile/${p.id}/ordnen`, { path })).map((x) => ({ id: title[x.id], tier: x.tier, prereqs: x.prereq.map((i) => title[i]).filter(Boolean) })).filter((x) => x.id);
+    },
+    /** Speichert Stufen und Voraussetzungen mehrerer Konzepte. */
+    async saveTree(rows) {
+      const p = state.profiles[state.active]; await flush(); await chain;
+      try { for (const x of rows) await api("PATCH", `/konzepte/${p.concepts[x.id].sid}`, { tier: x.tier, prereq: sidOf(p, x.prereqs) }); } finally { version++; await quietly(p.id); }
+    },
+    /** Holt die Lektion. Fehlt sie, schreibt der Server sie im Hintergrund, dann ist status "wartet". */
+    async lesson(title, neu = false) { const c = state.profiles[state.active].concepts[title]; await flush(); await chain; return api("POST", `/konzepte/${c.sid}/lektion`, { neu }); },
+    /** Beginnt nach der Lektion ein neues Gespräch mit ihrer Frage. */
+    async practice(title, frage = false) { await flush(); await chain; const pid = state.active, x = await api("POST", `/konzepte/${state.profiles[pid].concepts[title].sid}/lektion/ueben`, { frage }); version++; setProfile(pid, (p) => ({ ...p, chats: { ...p.chats, [title]: { ...x, typing: false } } })); quietly(pid); },
+
     /* Assistent: p.assistant ist das Gespräch, p.asking die Nachricht, auf die er gerade antwortet. */
     async askAssistant(text) {
       const pid = state.active, set = (x) => setProfile(pid, (p) => ({ ...p, ...x })); set({ asking: text });
@@ -212,8 +233,8 @@ export function useServer(reducer, start, onError) {
     document.addEventListener("visibilitychange", again); window.addEventListener("pagehide", store.flush);
     return () => { document.removeEventListener("visibilitychange", again); window.removeEventListener("pagehide", store.flush); };
   }, []);
-  // Solange Aufgaben entstehen, ab und zu nachsehen.
-  const working = Object.values(s.profiles[s.active].concepts).some((c) => c.working);
+  // Solange Aufgaben oder Lernkonzepte entstehen, ab und zu nachsehen.
+  const working = Object.values(s.profiles[s.active].concepts).some((c) => c.working) || s.profiles[s.active].topics?.some((t) => t.status === "wartet");
   useEffect(() => { if (!working) return; const t = setInterval(() => store.refresh().catch(() => {}), 4000); return () => clearInterval(t); }, [working, s.active]);
   return [s, store.dispatch, store];
 }

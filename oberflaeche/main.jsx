@@ -14,8 +14,8 @@ const isPhone = () => window.innerWidth < 700 || (matchMedia("(pointer:coarse)")
 const tidy = (s) => ({ ...s, profiles: Object.fromEntries(Object.entries(s.profiles).map(([id, p]) => {
   const keep = (t) => (t.kind === "note" ? p.concepts[t.ref] : !["quiz", "test", "cards", "session"].includes(t.kind) && !t.ref.startsWith("neu:"));
   const panes = p.panes.map((x) => { const tabs = x.tabs.filter(keep); return { tabs, active: tabs.some((t) => t.id === x.active) ? x.active : (tabs.at(-1)?.id ?? null) }; }).filter((x, i) => i === 0 || x.tabs.length);
-  // Nichts offen, aber schon Konzepte da: Dann beginnt es mit dem Lernstand.
-  if (!panes[0].tabs.length && Object.keys(p.concepts).length) panes[0] = { tabs: [{ id: "topic:", kind: "topic", ref: "" }], active: "topic:" };
+  // Nichts offen, oder nur der Lernstand von früher: Dann beginnt es mit dem Lernweg.
+  if (panes.length === 1 && panes[0].tabs.every((t) => t.id === "topic:")) panes[0] = { tabs: [{ id: "lernweg:", kind: "lernweg", ref: "" }], active: "lernweg:" };
   return [id, { ...p, panes, focus: Math.min(p.focus, panes.length - 1), tests: {}, last: p.concepts[p.last] ? p.last : null }];
 })) });
 

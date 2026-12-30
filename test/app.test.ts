@@ -20,15 +20,15 @@ const PASSWORD = "familie-test-1", MCP = "m".repeat(32);
 const open: Server[] = []; after(() => open.forEach((s) => { s.close(); s.closeAllConnections(); }));
 const listen = (s: Server) => new Promise<string>((ok) => { open.push(s); s.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)); });
 
-async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string; flows?: Workflows } = {}) {
+async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string; flows?: Workflows; topicFlow?: string; agent?: string } = {}) {
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, seen: any[] = [];
   let llm: Config["llm"] = null;
   if (o.llm) {
     const url = await listen(createServer((q, s) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { const body = JSON.parse(b); seen.push({ auth: q.headers.authorization, path: q.url, body }); const r = o.llm!(body.messages.at(-1).content, body); if (r === 500) return void s.writeHead(500).end(); s.setHeader("content-type", "application/json"); s.end(JSON.stringify({ choices: [{ message: { content: typeof r === "string" ? r : JSON.stringify(r) } }] })); }); }));
-    llm = { url, token: "geheim", model: "openclaw/lernen", timeoutMs: 5000 };
+    llm = { url, token: "geheim", model: "openclaw/lernen", timeoutMs: 5000, agent: o.agent ?? "" };
   }
   const cfg: Config = { port: 0, dataDir: ":memory:", tz: "Europe/Vienna", password: PASSWORD, mcpToken: o.mcp ?? MCP, approve: !!o.approve, llm };
-  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, flows: o.flows ?? null, now: () => clock.now });
+  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, flows: o.flows ?? null, topicFlow: o.topicFlow, now: () => clock.now });
   seed(service);
   const url = await listen(createServer(createApp(service, cfg)));
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { authorization: `Bearer ${PASSWORD}` }) => {
@@ -134,7 +134,7 @@ test("MCP: Token nötig, Werkzeuge arbeiten auf denselben Daten, nichts löscht"
   assert.equal((await fetch(url + "/mcp", { method: "POST", headers: { authorization: `Bearer ${PASSWORD}` } })).status, 401);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }) as any);
-  const tools = (await c.listTools()).tools; assert.equal(tools.length, 14); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
+  const tools = (await c.listTools()).tools; assert.equal(tools.length, 17); assert.ok(tools.every((t) => !/loesch|entfern/.test(t.name)));
   const use = async (name: string, args: object) => { const r = await c.callTool({ name, arguments: args as any }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 9", alter: "unter 10" })).text).level, "einfach");
   assert.deepEqual(JSON.parse((await use("profil_anlegen", { name: "Test 17", alter: "14 bis 17" })).text).level, "mittel");
@@ -162,8 +162,8 @@ test("Einstellungen und tägliche Sicherung", () => {
 });
 
 test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Notiz", async () => {
-  const say: any[] = [["teilweise"], ["falsch", "Hält CO2 für die Quelle"], ["falsch"], ["anderes"], ["richtig"], ["richtig"], ["teilweise"], ["richtig"]]; let bad = false;
-  const { call, id, pid, seen } = await setup({ llm: () => { if (bad) return 500; const [verdict, error = ""] = say.shift(); return { verdict, error, reply: "Antwort " + verdict }; } });
+  const say: any[] = [["teilweise"], ["falsch", "Hält CO2 für die Quelle"], ["falsch"], ["anderes"], ["richtig"], ["richtig"], ["teilweise"], ["richtig"], ["richtig", "", "brüche addieren"]]; let bad = false;
+  const { call, id, pid, seen, db } = await setup({ llm: () => { if (bad) return 500; const [verdict, error = "", verbindung = ""] = say.shift(); return { verdict, error, verbindung, reply: "Antwort " + verdict }; } });
   const cid = id("Lichtreaktion"), send = async (text: string, mid = crypto.randomUUID()) => (await call("POST", `/api/konzepte/${cid}/chat`, { id: mid, text }));
   let c = (await send("Pflanzen brauchen Licht")).body; assert.deepEqual([c.phase, c.stage], ["leiter", 0]);
   c = (await send("CO2")).body; assert.deepEqual([c.stage, c.tries], [0, 1]);
@@ -171,11 +171,13 @@ test("Tutor: Hilfe-Leiter läuft über die Regeln, Erklärung landet in der Noti
   c = (await send("Was gibt es zu essen?")).body; assert.deepEqual([c.stage, c.tries], [1, 0]);
   const mid = crypto.randomUUID(); c = (await send("Wasser", mid)).body; assert.equal(c.phase, "transfer"); assert.equal((await send("Wasser", mid)).body.msgs.length, c.msgs.length);
   bad = true; assert.equal((await send("x")).status, 502); bad = false;
-  c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "fertig");
+  c = (await send("Transfer")).body; assert.equal(c.phase, "feynman"); await send("Licht spaltet Wasser."); c = (await send("Dabei entsteht Sauerstoff.")).body; assert.equal(c.phase, "verknuepfen");
+  db.exec("UPDATE concepts SET last_seen = '2027-01-04' WHERE title = 'Brüche addieren'"); c = (await send("Teilen\nwie beim Kuchen")).body; assert.equal(c.phase, "fertig");
   const snap = (await call("GET", `/api/profile/${pid}/alles`)).body, n = snap.concepts.find((x: any) => x.id === cid);
-  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.4, "2027-01-05", 2]); assert.equal(snap.streak, 1); assert.equal(snap.streakInfo.best, 1); assert.ok(snap.ranking.some((r: any) => r.current === 1 && r.joker));
+  assert.match(n.body, /## Eigene Erklärung\nLicht spaltet Wasser\. Dabei entsteht Sauerstoff\./); assert.deepEqual([n.mastery, n.due, n.errors.length], [0.6, "2027-01-05", 2]); assert.match(n.body, /## Verbindungen\n- \[\[Brüche addieren\]\]: Teilen wie beim Kuchen/); assert.equal(snap.streak, 1); assert.equal(snap.streakInfo.best, 1); assert.ok(snap.ranking.some((r: any) => r.current === 1 && r.joker));
   assert.equal(snap.chats[cid].phase, "fertig"); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
-  assert.equal((await send("mehr")).status, 409); assert.equal((await call("DELETE", `/api/konzepte/${cid}/chat`)).status, 204);
+  say.push(["falsch"]); c = (await send("Und nachts?")).body; assert.equal(c.phase, "fertig"); assert.equal(c.msgs.at(-1).who, "t"); assert.equal((await call("GET", `/api/konzepte/${cid}`)).body.mastery, 0.6, "nach dem Abschluss zählt nichts mehr");
+  assert.equal((await call("DELETE", `/api/konzepte/${cid}/chat`)).status, 204);
   assert.equal((await call("DELETE", `/api/fehler/${n.errors[0].id}`)).status, 204);
   const none = await setup(); assert.equal((await none.call("POST", `/api/konzepte/${none.id("Chlorophyll")}/chat`, { id: crypto.randomUUID(), text: "x" })).status, 503);
 });
@@ -266,7 +268,7 @@ test("Lange nicht gefragte Aufgaben kommen zuerst", async () => {
 test("Datenbank: Stand 0.2.0 wird übernommen, eine neuere Version abgelehnt", () => {
   const dir = mkdtempSync(join(tmpdir(), "lb-")); let db = openDb(dir);
   createService(db, { tz: "Europe/Vienna", approve: false, ai: null }).createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
-  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; ALTER TABLE profiles DROP COLUMN school; ALTER TABLE profiles DROP COLUMN grade; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
+  db.exec("DROP TABLE reviews; DROP TABLE meta; ALTER TABLE answers DROP COLUMN card; ALTER TABLE profiles DROP COLUMN school; ALTER TABLE profiles DROP COLUMN grade; ALTER TABLE concepts DROP COLUMN tier; DROP TABLE lessons; DROP TABLE topics; DROP INDEX answers_task; DROP INDEX answers_day; PRAGMA user_version = 3"); db.close();
   db = openDb(dir); assert.equal((db.prepare("SELECT name FROM profiles").get() as any).name, "Alt"); assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'answers_task'").get());
   db.exec("PRAGMA user_version = 999"); db.close(); assert.throws(() => openDb(dir), /neueren Version/);
 });
@@ -284,6 +286,7 @@ test("Einstellungen: Tippfehler werden beim Start erklärt", () => {
   const old = process.env, load = (x: Record<string, string>) => { process.env = { APP_PASSWORT: PASSWORD, ...x }; try { return loadConfig(); } finally { process.env = old; } };
   assert.equal(load({}).llm, null); assert.equal(load({ LLM_URL: "http://openclaw:18789/v1/" }).llm!.url, "http://openclaw:18789");
   assert.throws(() => load({ LLM_URL: "openclaw:18789" }), /LLM_URL/); assert.throws(() => load({ LLM_URL: "http://x", LLM_ZEITLIMIT_SEK: "zwei" }), /ZEITLIMIT/);
+  assert.throws(() => load({ LERNAGENT_MODELL: "openclaw/x" }), /LLM_URL/); assert.throws(() => load({ LERNKONZEPT_FLOW: "f/a/b" }), /WINDMILL_URL/);
   assert.throws(() => load({ TZ: "Europe/Wien" }), /Zeitzone/); assert.throws(() => load({ PORT: "acht" }), /PORT/); assert.throws(() => load({ MCP_TOKEN: "kurz" }), /24 Zeichen/);
 });
 
@@ -336,7 +339,7 @@ test("FSRS: alte Antworten werden beim Update einmal nachgespielt", async () => 
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, opts = { tz: "Europe/Vienna", approve: false, ai: null, now: () => clock.now };
   let s = createService(db, opts);
   const p = s.createProfile({ name: "Alt", age: "", school: "", grade: 0, level: "einfach", goal: "", minutes: 15, rules: { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 } });
-  const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], type: "concept", sourceId: null, pages: [], generate: false } as any);
+  const c = s.createConcept(p.id, { title: "AI Act", path: "AIGP", body: "", source: "", tags: [], prereq: [], tier: "", type: "concept", sourceId: null, pages: [], generate: false } as any);
   s.addTasks(c.id, [{ t: "karte", front: "Risikoklassen?", back: "vier" }], "hand");
   const r = s.startRun(p.id, { mode: "karten", path: "", cids: [c.id], n: 8, due: false } as any);
   await s.answer(r.id, { task: r.tasks[0]!.id, answer: "gut" } as any);
@@ -376,4 +379,81 @@ test("Niveau für die KI enthält das Alter", async () => {
   assert.match(niveau({ level: "mittel", age: "14 bis 17", school: "AHS", grade: 11 }), /Österreich AHS, 11\. Schulstufe/);
   assert.doesNotMatch(niveau({ level: "mittel", age: "", school: "AHS", grade: 0 }), /Schulstufe/);
   assert.match(niveau({ level: "fach", age: "18 oder älter" }), /erwachsen/);
+});
+
+const PLAN = { path: "Biologie/Zelle", konzepte: [{ titel: "Zelle", notiz: "n", stufe: "Stamm", baut_auf: ["Zellkern", "Gibt es nicht"] }, { titel: "Zellkern", stufe: "ast", baut_auf: ["zelle", "Chlorophyll"] }, { titel: "Chromatin", stufe: "zweig", baut_auf: ["Zellkern"] }], quellen: [{ art: "web", titel: "Zelle", url: "https://example.org/zelle", inhalt: "Kleinste Einheit" }, { art: "web", titel: "Böse", url: "javascript:alert(1)" }, { titel: "" }, 7] };
+const until = async (f: () => Promise<any>) => { let r = await f(); for (let i = 0; i < 200 && r.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 10)); r = await f(); } return r; };
+
+test("Lernkonzept: Lernagent erstellt es, geprüft, ohne Kreise, erst nach Bestätigung angelegt", async () => {
+  const { call, pid, seen, id } = await setup({ agent: "openclaw/lernagent", llm: (p) => p.startsWith("Erstelle") ? PLAN : p.startsWith("Schreibe") || p.startsWith("Prüfe") ? { anknuepfen: "a", erklaerung: "e", beispiel: "b", merksatz: "m", frage: "f" } : { verdict: "rueckfrage", reply: "Weil." } });
+  const mid = crypto.randomUUID(), x = { id: mid, thema: "Chlorophyll in der Zelle", ziel: "Zellen erklären", vorwissen: "Pflanzen haben Zellen" }, first = await call("POST", `/api/profile/${pid}/lernkonzepte`, x);
+  assert.deepEqual([first.status, first.body.status, first.body.origin], [202, "wartet", "lernagent"]); await call("POST", `/api/profile/${pid}/lernkonzepte`, x);
+  const r = await until(async () => (await call("GET", `/api/lernkonzepte/${mid}`)).body);
+  assert.deepEqual(r.proposals.map((y: any) => [y.title, y.tier, y.needs]), [["Zelle", "stamm", ["Zellkern"]], ["Zellkern", "ast", ["Chlorophyll"]], ["Chromatin", "", ["Zellkern"]]]);
+  assert.deepEqual(r.sources.map((y: any) => [y.titel, y.url]), [["Zelle", "https://example.org/zelle"], ["Böse", ""]]);
+  assert.equal(seen.length, 1, "derselbe Auftrag geht nur einmal hinaus"); assert.equal(seen[0].body.model, "openclaw/lernagent"); assert.match(seen[0].body.messages[1].content, /"titel":"Chlorophyll","stand":"[a-z]+","notiz"/); assert.doesNotMatch(JSON.stringify(seen), /Kind 1/);
+  assert.equal((await call("GET", `/api/profile/${pid}/konzepte`)).body.length, 3);
+  const cid = id("Chlorophyll"), path = (await call("GET", `/api/konzepte/${cid}`)).body.path;
+  assert.equal((await call("POST", `/api/lernkonzepte/${mid}/angelegt`, { path })).body.status, "angelegt"); assert.equal((await call("POST", `/api/lernkonzepte/${mid}/ergebnis`, PLAN)).status, 409);
+  // Ziel und Quellen begleiten danach Lektion und Tutor.
+  await until(async () => (await call("POST", `/api/konzepte/${cid}/lektion`, {})).body); assert.match(seen[1].body.messages[1].content, /"ziel":"Zellen erklären","quellen":\[\{"titel":"Zelle","inhalt":"Kleinste Einheit"/); assert.equal(seen[1].body.model, "openclaw/lernen");
+  const c = (await call("POST", `/api/konzepte/${cid}/lektion/ueben`, { frage: true })).body; assert.match(c.msgs[0].text, /^Frag ruhig.*f$/);
+  const before = (await call("GET", `/api/konzepte/${cid}`)).body, d = (await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: "Warum grün?" })).body, now = (await call("GET", `/api/konzepte/${cid}`)).body;
+  assert.deepEqual([d.phase, d.stage, d.tries, d.msgs.at(-1).text], ["leiter", 0, 0, "Weil."]); assert.deepEqual([now.mastery, now.last_seen, now.errors], [before.mastery, before.last_seen, before.errors], "eine Rückfrage kostet nichts");
+  assert.equal((await call("GET", `/api/profile/${pid}/export`)).body.topics.length, 1);
+  const none = await setup(); assert.equal((await none.call("POST", `/api/profile/${none.pid}/lernkonzepte`, { thema: "x" })).status, 503); assert.equal((await none.call("POST", `/api/profile/${none.pid}/lernkonzepte`, { thema: "" })).status, 400);
+});
+
+test("Lernkonzept: Windmill-Flow, spätes Ergebnis nach einem Fehler, Verwerfen", async () => {
+  const runs: any[] = []; let fail = false;
+  const { call, pid } = await setup({ topicFlow: "f/x/y", flows: { run: async (f: string, a: any) => { runs.push([f, a.auftrag.thema, a.auftrag.auftrag]); if (fail) throw new Error("kaputt"); return PLAN; } } });
+  const go = async () => { const t = (await call("POST", `/api/profile/${pid}/lernkonzepte`, { thema: "Zelle" })).body; return until(async () => (await call("GET", `/api/lernkonzepte/${t.id}`)).body); };
+  const a = await go(); assert.deepEqual([a.status, a.origin, a.proposals.length], ["fertig", "windmill", 3]); assert.deepEqual(runs[0], ["f/x/y", "Zelle", a.id]);
+  fail = true; const b = await go(); assert.equal(b.status, "fehler"); assert.equal((await call("POST", `/api/lernkonzepte/${b.id}/ergebnis`, { konzepte: [] })).status, 400); assert.equal((await call("POST", `/api/lernkonzepte/${b.id}/ergebnis`, PLAN)).body.status, "fertig");
+  assert.equal((await call("DELETE", `/api/lernkonzepte/${b.id}`)).status, 204); assert.equal((await call("GET", `/api/lernkonzepte/${b.id}`)).status, 404); assert.equal((await call("GET", `/api/profile/${pid}/lernkonzepte`)).body.length, 1);
+});
+
+test("Lernkonzept: über MCP mit und ohne Auftrag, fremder Auftrag abgelehnt", async () => {
+  let free: (x: unknown) => void = () => {}; const { url, call, pid } = await setup({ topicFlow: "f/x/y", flows: { run: () => new Promise((ok) => { free = ok; }) } });
+  const mcp = new Client({ name: "t", version: "1" }); await mcp.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }));
+  const use = async (name: string, x: object) => { const r = await mcp.callTool({ name, arguments: { profil: pid, ...x } }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
+  const t = (await call("POST", `/api/profile/${pid}/lernkonzepte`, { thema: "Zelle" })).body, plan = { thema: "Zelle", ordner: "Biologie/Zelle", konzepte: [{ titel: "Zelle", stufe: "stamm" }] };
+  assert.equal(JSON.parse((await use("lernkonzept_auftraege", {})).text)[0].auftrag, t.id);
+  assert.ok(!(await use("lernkonzept_ablegen", { ...plan, auftrag: t.id })).error); free({ falsch: true }); await new Promise((ok) => setTimeout(ok, 30));
+  assert.deepEqual([(await call("GET", `/api/lernkonzepte/${t.id}`)).body.status, (await call("GET", `/api/lernkonzepte/${t.id}`)).body.proposals.length], ["fertig", 1], "das spätere Flow-Ergebnis überschreibt nichts");
+  assert.ok((await use("lernkonzept_ablegen", { ...plan, auftrag: crypto.randomUUID() })).error);
+  assert.ok(!(await use("lernkonzept_ablegen", plan)).error); assert.equal((await call("GET", `/api/profile/${pid}/konzepte`)).body.length, 3); await mcp.close();
+});
+
+test("Lektion: geschrieben, geprüft, gespeichert, danach fragt der Tutor daraus", async () => {
+  const l = { anknuepfen: "a", erklaerung: "falsch", beispiel: "b", merksatz: "m", frage: "Was wird gespalten?" }; let bad = true;
+  const { call, id, seen } = await setup({ llm: (p) => bad ? 500 : p.startsWith("Schreibe") ? l : p.startsWith("Prüfe") ? { ...l, erklaerung: "berichtigt" } : { verdict: "richtig", reply: "Gut." } });
+  const cid = id("Lichtreaktion"), ask = (neu = false) => call("POST", `/api/konzepte/${cid}/lektion`, { neu });
+  const wait = async () => { let r = (await ask()).body; for (let i = 0; i < 100 && r.status === "wartet"; i++) { await new Promise((ok) => setTimeout(ok, 15)); r = (await ask()).body; } return r; };
+  assert.equal((await call("POST", `/api/konzepte/${cid}/lektion/ueben`)).status, 409);
+  await ask(); await new Promise((ok) => setTimeout(ok, 100)); bad = false;
+  const r = await wait(); assert.equal(r.lesson.erklaerung, "berichtigt"); const n = seen.length; await ask(); assert.equal(seen.length, n, "gespeicherte Lektion kostet keine neue Anfrage");
+  assert.match(seen.at(-2).body.messages[1].content, /Chlorophyll/, "knüpft an die Voraussetzung an");
+  const c = (await call("POST", `/api/konzepte/${cid}/lektion/ueben`)).body; assert.deepEqual([c.phase, c.msgs[0].text], ["leiter", "Was wird gespalten?"]);
+  for (const t of ["Wasser", "Neuer Fall", "Erklärung", "wie beim Wasserkocher"]) await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: t });
+  const k = (await call("GET", `/api/konzepte/${cid}`)).body; assert.deepEqual([k.mastery, k.status], [0.5, "sicher"]); assert.match(k.body, /## Verbindungen\n- wie beim Wasserkocher/);
+});
+
+test("Lernweg: Stamm zuerst, Blätter warten, eine nahe Prüfung hebt das Warten auf", async () => {
+  const { call, pid, db } = await setup();
+  const add = async (title: string, tier: string, prereq: string[] = []) => (await call("POST", `/api/profile/${pid}/konzepte`, { title, path: "Geschichte/Rom", tier, prereq })).body.id as string;
+  const leaf = await add("Toga", "blatt"), branch = await add("Senat", "ast"), stem = await add("Republik", "stamm");
+  const snap = async () => { const s = (await call("GET", `/api/profile/${pid}/alles`)).body; return { next: s.next as string[], waits: (x: string) => s.concepts.find((c: any) => c.id === x).waits as string[] }; };
+  let s = await snap(); assert.ok(s.next.includes(stem) && !s.next.includes(leaf) && !s.next.includes(branch)); assert.deepEqual(s.waits(leaf).sort(), [branch, stem].sort());
+  db.exec(`UPDATE concepts SET mastery = 0.6, last_seen = '2027-01-03' WHERE id = '${stem}'`);
+  s = await snap(); assert.ok(s.next.includes(branch) && !s.next.includes(stem)); assert.deepEqual(s.waits(leaf), [branch]);
+  await call("POST", `/api/profile/${pid}/termine`, { title: "SA", kind: "schularbeit", day: "2027-01-08", path: "Geschichte" });
+  s = await snap(); assert.deepEqual(s.waits(leaf), []); assert.ok(s.next.indexOf(branch) < s.next.indexOf(leaf) && s.next.includes(leaf));
+  assert.equal((await call("PATCH", `/api/konzepte/${leaf}`, { tier: "ast" })).body.tier, "ast"); assert.equal((await call("PATCH", `/api/konzepte/${leaf}`, { tier: "wurzel" })).status, 400);
+});
+
+test("Ordnen: Vorschlag für ein vorhandenes Thema, gespeichert wird nichts", async () => {
+  const { call, pid, id } = await setup({ llm: () => ({ konzepte: [{ titel: "chlorophyll", stufe: "blatt", baut_auf: ["Lichtreaktion"] }, { titel: "Lichtreaktion", stufe: "stamm", baut_auf: [] }] }) });
+  const r = (await call("POST", `/api/profile/${pid}/ordnen`, { path: "Biologie" })).body; assert.equal(r.length, 2);
+  const chl = r.find((x: any) => x.id === id("Chlorophyll")); assert.deepEqual([chl.tier, chl.prereq], ["blatt", []], "der Kreis fällt weg"); assert.equal((await call("GET", `/api/konzepte/${chl.id}`)).body.tier, "");
 });

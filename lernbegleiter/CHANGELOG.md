@@ -1,4 +1,18 @@
 # Changelog
+## 0.6.0
+Lernen steht im Mittelpunkt, Quiz und Test treten zurück.
+- **Lern-Chat in der Mitte:** Ein Konzept öffnet sich im Hauptbereich im Lern-Chat, die Notiz liegt einen Klick daneben. „Bring es mir bei“ zeigt die Lektion direkt im Gespräch. Am Computer stehen rechts Lernstand, Voraussetzungen und die zugeklappte Notiz, am Handy sind es die Reiter „Lernen“, „Notiz“ und „Mehr“.
+- **Neues Thema lernen:** Thema, Ziel und Vorwissen angeben. Der Lernagent in OpenClaw (`lernagent_modell`) oder ein Windmill-Flow (`lernkonzept_flow`) erstellt im Hintergrund ein Lernkonzept mit Quellen, ohne beide die KI ohne Recherche. Es ist ein Wissensbaum: Stamm (Grundidee), Äste (große Teile), Blätter (Einzelheiten). Jeder Vorschlag lässt sich vor dem Anlegen ändern. Ohne KI bleibt der feste Weg in vier Schritten.
+- **Plan über mehrere Sitzungen:** Die Themen-Übersicht zeigt Ziel, nächste Sitzungen und Quellen.
+- **Rückfragen jederzeit:** Der Tutor beantwortet sie ohne Punktabzug und führt dann zur offenen Frage zurück. Am Ende fragt die App, wo es weitergeht, stellt auf Wunsch Verständnisfragen zum Konzept oder zum ganzen Thema und bleibt für Fragen offen.
+- **Lektion je Konzept:** anknüpfen, Idee, Beispiel, Merksatz. Die KI schreibt sie und prüft sie in einem zweiten Durchlauf. Danach fragt der Tutor nach einem neuen Fall und hilft mit der Hilfe-Leiter.
+- **Verknüpfen:** Nach der eigenen Erklärung fragt der Tutor, woran das erinnert. Die Antwort steht als Verbindung in der Notiz, wenn möglich mit Link.
+- **Lernweg** als Startseite: Er zeigt, was als Nächstes dran ist. Äste und Blätter warten, bis der Stamm „sicher“ ist (Schwelle aus den Lernregeln). Gesperrt ist nichts, und vor einer Prüfung in den nächsten sieben Tagen wartet ihr Stoff nicht.
+- Material importieren: Die KI schlägt Stufe und Voraussetzungen vor. Vorhandene Themen ordnet „Thema ordnen“ in der Themen-Übersicht.
+- Punkte im Tutor: Die gelungene eigene Erklärung zählt doppelt, die Verbindung einfach. Lektion und Gespräch ohne Hilfe ergeben mit den Vorgaben 0,50 und damit „sicher“.
+- Wer im Tutor kein Vorwissen hat, bekommt zuerst eine kurze Erklärung.
+- Lerneinheit: Aufwärmen und Kurzquiz sind freiwillig. Lernpläne ohne Schularbeit oder Test enden ohne Abschlusstest.
+- MCP: neue Werkzeuge `lernkonzept_auftraege`, `lernkonzept_ablegen` und `stufe_setzen`, `konzept_anlegen` nimmt `stufe` an, `heute` nennt unter `next` den Lernweg.
 ## 0.5.6
 - Quiz: Die Anzahl der Aufgaben ist beim Start wählbar (6, 10, 15, 20). Bisher fest 6, beim Quiz über fällige Aufgaben 10. Gibt es weniger Aufgaben, sagt das Quiz das.
 ## 0.5.5
