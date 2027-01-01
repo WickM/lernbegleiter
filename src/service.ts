@@ -206,9 +206,14 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     const others = concepts(c.profile).filter((y) => y.id !== c.id && y.type !== "journal"), pre = others.filter((y) => c.prereq.includes(y.id));
     return { baut_auf: pre.slice(0, 5).map((y) => ({ titel: y.title, notiz: y.body.slice(0, 500) })), bekannt: others.filter((y) => y.last_seen !== null || pre.includes(y)).slice(0, 80).map((y) => y.title) };
   };
+  /** Die geprüfte Lektion gehört auch in die Notiz. setSection stellt neue Abschnitte voran, darum von hinten nach vorn. */
+  const noteLesson = (cid: string, l: Lesson) => {
+    const parts = [["Merksatz", l.merksatz], ["Beispiel aus der Lektion", l.beispiel], ["Erklärung", l.erklaerung]] as const;
+    run("UPDATE concepts SET body = ? WHERE id = ?", parts.reduce((body, [h, text]) => setSection(body, h, text), concept(cid).body), cid);
+  };
   const lessonOf = (cid: string) => { const r = get("SELECT * FROM lessons WHERE cid = ?", cid); return r ? { status: r.status as string, message: r.message as string, lesson: r.data ? JSON.parse(r.data) as Lesson : null } : null; };
   const writeLesson = async (cid: string) => {
-    try { const c = concept(cid), t = topicFor(c), x = await o.ai!.lesson(c, c.tier, niveau(profile(c.profile)), { ...knownTo(c), ...(t?.ziel ? { ziel: t.ziel } : {}), ...(t?.sources.length ? { quellen: t.sources.map(({ titel, inhalt }) => ({ titel, inhalt })) } : {}) }); run("UPDATE lessons SET status = 'fertig', data = ?, message = '' WHERE cid = ?", JSON.stringify(x), cid); }
+    try { const c = concept(cid), t = topicFor(c), x = await o.ai!.lesson(c, c.tier, niveau(profile(c.profile)), { ...knownTo(c), ...(t?.ziel ? { ziel: t.ziel } : {}), ...(t?.sources.length ? { quellen: t.sources.map(({ titel, inhalt }) => ({ titel, inhalt })) } : {}) }); run("UPDATE lessons SET status = 'fertig', data = ?, message = '' WHERE cid = ?", JSON.stringify(x), cid); noteLesson(cid, x); }
     catch (e) { console.warn("Lektion nicht geschrieben:", (e as Error).message); run("UPDATE lessons SET status = 'fehler', message = 'Die Lektion ist nicht fertig geworden. Bitte versuch es gleich noch einmal.' WHERE cid = ?", cid); }
   };
   const readSource = async (id: string) => {
@@ -368,6 +373,8 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     /** Liefert die Lektion oder lässt sie im Hintergrund schreiben. Mit again wird sie neu geschrieben. */
     lesson(cid: string, again = false) {
       concept(cid); const old = lessonOf(cid);
+      // Lektionen von früher stehen noch nicht in der Notiz.
+      if (old?.status === "fertig" && !again && !concept(cid).body.includes("## Merksatz\n")) noteLesson(cid, old.lesson!);
       if (old && (old.status === "wartet" || (old.status === "fertig" && !again))) return old;
       if (!o.ai) throw new AppError(503, "Lektionen schreibt die KI. Bitte OpenClaw verbinden.");
       run("INSERT INTO lessons (cid, status, created) VALUES (?,'wartet',?) ON CONFLICT (cid) DO UPDATE SET status = 'wartet', data = '', message = '', created = excluded.created", cid, stamp());
@@ -410,14 +417,14 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
-          if (chat.phase !== "fertig" && a.verdict !== "anderes" && a.verdict !== "rueckfrage") { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
+          if (chat.phase !== "fertig" && !["anderes", "rueckfrage", "weiter"].includes(a.verdict)) { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
           if (m.error) noteError(cid, a.error || `Antwort „${x.text.slice(0, 60)}“ passte noch nicht.`, null);
-          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
+          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...(["richtig", "teilweise", "falsch"].includes(a.verdict) ? {} : { skip: true }) }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
           const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz", m.connect && "Verbindung in der Notiz"].filter(Boolean);
           if (changes.length) msgs.push({ id: randomUUID(), who: "s", text: changes.join(" · ") });
           if (m.q !== undefined) { // eigene Worte aus der letzten Phase in die Notiz
-            const from = chat.msgs.findLastIndex((y) => y.tag === "Erklären"), own = [...chat.msgs.slice(from + 1).filter((y) => y.who === "u").map((y) => y.text), x.text].join(" ");
-            run("UPDATE concepts SET body = ? WHERE id = ?", setSection(now.body, "Eigene Erklärung", own), cid);
+            const from = chat.msgs.findLastIndex((y) => y.tag === "Erklären"), own = msgs.slice(from + 1).filter((y) => y.who === "u" && !y.skip).map((y) => y.text).join(" ");
+            if (own) run("UPDATE concepts SET body = ? WHERE id = ?", setSection(now.body, "Eigene Erklärung", own), cid);
           }
           if (m.connect) { // „Woran erinnert dich das?“: die eigene Antwort, wenn möglich als Link auf das andere Konzept
             const to = known.bekannt.find((t) => t.toLowerCase() === a.verbindung.trim().toLowerCase()), own = x.text.replace(/\s+/g, " ").slice(0, 300);

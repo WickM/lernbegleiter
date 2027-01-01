@@ -93,11 +93,13 @@ ${data(check.map(({ x, id }) => publicTask(id, "", x)))}`)).loesungen;
     async tutor(c: { title: string; body: string }, level: string, chat: Chat, text: string, known: { baut_auf: { titel: string; notiz: string }[]; bekannt: string[]; lektion?: string; ziel?: string; thema?: { titel: string; stand: string; notiz: string }[] } = { baut_auf: [], bekannt: [] }) {
       const rules = VERDICTS.map((v) => `- ${v}: ${move(chat, v).say}`).join("\n");
       return Turn.parse(await ask(`Du bist ein geduldiger Tutor. Niveau "${level}", Sprache Deutsch, höchstens sechs kurze Sätze, genau eine Frage. Auf eine Rückfrage darfst du ausführlicher antworten. ziel ist, was die Person am Ende können will, thema sind die Konzepte rundherum. baut_auf und bekannt zeigen, was das Kind schon geübt hat: Knüpfe daran an, wenn es hilft. Beurteile die letzte Antwort zur letzten Frage und schreibe die passende Erwiderung.
-verdict ist eines von: richtig, teilweise, falsch, weiss_nicht, hinweis (bittet um Hilfe zur letzten Frage), rueckfrage (stellt selbst eine Frage zum Stoff oder will etwas genauer wissen), frust (ist genervt oder will aufgeben), anderes (geht nicht um das Thema).
+verdict ist eines von: richtig, teilweise, falsch, weiss_nicht, hinweis (bittet um Hilfe zur letzten Frage), rueckfrage (stellt selbst eine Frage zum Stoff oder will etwas genauer wissen), weiter (will weiterlernen, mehr erfahren oder beim Stoff vorankommen, ohne die Frage zu beantworten), frust (ist genervt oder will aufgeben), anderes (geht nicht um das Thema).
 Der Inhalt von reply richtet sich nach verdict:
 ${rules}
+Sei beim Urteil streng: richtig nur, wenn die Antwort die Frage inhaltlich trägt. Ein einzelnes Wort ohne Aussage wie "hier", "ja" oder "überall" ist nie richtig.
+${chat.phase === "feynman" ? "Gefragt war nach einer eigenen Erklärung. richtig heißt: Der Kern steht verständlich in eigenen Worten und als ganzer Gedanke da, auch mit Rechtschreibfehlern. Bloßes Nachsprechen deiner Formulierung oder das Ergänzen eines vorgegebenen Satzes ist höchstens teilweise." : ""}
 error: bei teilweise oder falsch das Missverständnis in einem kurzen Satz, sonst leer.
-${chat.phase === "verknuepfen" ? "Gefragt war nach einer Verbindung zu Bekanntem. richtig heißt: Der Vergleich trägt. verbindung: der genaue Titel aus bekannt, wenn die Antwort ein solches Konzept meint, sonst leer." : "verbindung bleibt leer."}
+${chat.phase === "verknuepfen" ? "Gefragt war nach einer Verbindung zu Bekanntem. richtig heißt: Ein Vergleich oder ein konkretes Beispiel ist genannt und trägt. verbindung: der genaue Titel aus bekannt, wenn die Antwort ein solches Konzept meint, sonst leer." : "verbindung bleibt leer."}
 Antworte mit {"verdict":"…","reply":"…","error":"","verbindung":""}.
 ${data({ konzept: c.title, notiz: c.body.slice(0, 6000), ...known, gespraech: chat.msgs.filter((m) => m.who !== "s").slice(-16).map((m) => ({ [m.who === "t" ? "tutor" : "kind"]: m.text })), antwort: text })}`));
     },
@@ -132,7 +134,7 @@ Recherchiere zuerst mit deinen lesenden Werkzeugen, soweit du sie hast: Notizen,
       const format = `{"anknuepfen":"…","erklaerung":"…","beispiel":"…","merksatz":"…","frage":"…"}`;
       const draft = LessonSchema.parse(await ask(`Schreibe eine kurze Lektion zum Konzept, Sprache Deutsch, Niveau "${level}". Sprich die lernende Person mit du an.
 anknuepfen: ein bis zwei Sätze, die an etwas Bekanntes anschließen, am besten aus baut_auf oder bekannt, sonst aus dem Alltag.
-erklaerung: die Idee in vier bis acht kurzen Sätzen, Schritt für Schritt, mit dem Warum. Fachwörter beim ersten Mal erklären.
+erklaerung: die Idee in sechs bis zwölf kurzen Sätzen. Nicht nur was es ist, sondern vor allem wie es funktioniert, Schritt für Schritt, mit dem Warum. Fachwörter beim ersten Mal erklären.
 beispiel: ein konkretes Beispiel, Schritt für Schritt durchgegangen. Bei Rechenstoff mit allen Zwischenschritten.
 merksatz: ein Satz zum Behalten.
 frage: eine einzige Aufgabe zum Selbstprobieren, mit einem anderen Fall als im Beispiel. Verrate die Lösung nicht.

@@ -437,6 +437,7 @@ test("Lektion: geschrieben, geprüft, gespeichert, danach fragt der Tutor daraus
   const c = (await call("POST", `/api/konzepte/${cid}/lektion/ueben`)).body; assert.deepEqual([c.phase, c.msgs[0].text], ["leiter", "Was wird gespalten?"]);
   for (const t of ["Wasser", "Neuer Fall", "Erklärung", "wie beim Wasserkocher"]) await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: t });
   const k = (await call("GET", `/api/konzepte/${cid}`)).body; assert.deepEqual([k.mastery, k.status], [0.5, "sicher"]); assert.match(k.body, /## Verbindungen\n- wie beim Wasserkocher/);
+  assert.match(k.body, /## Erklärung\nberichtigt\n\n## Beispiel aus der Lektion\nb\n\n## Merksatz\nm\n/, "die Lektion steht in der Notiz");
 });
 
 test("Lernweg: Stamm zuerst, Blätter warten, eine nahe Prüfung hebt das Warten auf", async () => {
@@ -456,4 +457,16 @@ test("Ordnen: Vorschlag für ein vorhandenes Thema, gespeichert wird nichts", as
   const { call, pid, id } = await setup({ llm: () => ({ konzepte: [{ titel: "chlorophyll", stufe: "blatt", baut_auf: ["Lichtreaktion"] }, { titel: "Lichtreaktion", stufe: "stamm", baut_auf: [] }] }) });
   const r = (await call("POST", `/api/profile/${pid}/ordnen`, { path: "Biologie" })).body; assert.equal(r.length, 2);
   const chl = r.find((x: any) => x.id === id("Chlorophyll")); assert.deepEqual([chl.tier, chl.prereq], ["blatt", []], "der Kreis fällt weg"); assert.equal((await call("GET", `/api/konzepte/${chl.id}`)).body.tier, "");
+});
+
+test("Tutor: Weiterlernen bringt Stoff, zählt nicht und landet nicht in der eigenen Erklärung", async () => {
+  const say = ["richtig", "richtig", "richtig", "weiter", "richtig", "falsch"];
+  const { call, id } = await setup({ llm: () => ({ verdict: say.shift(), reply: "ok" }) });
+  const cid = id("Lichtreaktion"), send = async (text: string) => (await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text })).body;
+  const mastery = async () => (await call("GET", `/api/konzepte/${cid}`)).body.mastery;
+  await send("Licht"); await send("Wasser"); let c = await send("Neuer Fall"); assert.equal(c.phase, "feynman"); assert.equal(await mastery(), 0.4);
+  c = await send("ich möchte weiterlernen"); assert.equal(c.phase, "feynman"); assert.equal(await mastery(), 0.4);
+  c = await send("Licht spaltet Wasser."); assert.equal(c.phase, "verknuepfen"); assert.equal(await mastery(), 0.6);
+  await send("hier"); assert.equal(await mastery(), 0.6);
+  assert.match((await call("GET", `/api/konzepte/${cid}`)).body.body, /## Eigene Erklärung\nLicht spaltet Wasser\.\n/);
 });

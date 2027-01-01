@@ -197,7 +197,10 @@ export function createStore(reducer, start, onError) {
       try { for (const x of rows) await api("PATCH", `/konzepte/${p.concepts[x.id].sid}`, { tier: x.tier, prereq: sidOf(p, x.prereqs) }); } finally { version++; await quietly(p.id); }
     },
     /** Holt die Lektion. Fehlt sie, schreibt der Server sie im Hintergrund, dann ist status "wartet". */
-    async lesson(title, neu = false) { const c = state.profiles[state.active].concepts[title]; await flush(); await chain; return api("POST", `/konzepte/${c.sid}/lektion`, { neu }); },
+    async lesson(title, neu = false) { const c = state.profiles[state.active].concepts[title]; await flush(); await chain; const r = await api("POST", `/konzepte/${c.sid}/lektion`, { neu });
+      // Die fertige Lektion steht jetzt in der Notiz. Ein alter Stand würde sie beim Bearbeiten überschreiben.
+      if (r.status === "fertig") await quietly(state.active);
+      return r; },
     /** Beginnt nach der Lektion ein neues Gespräch mit ihrer Frage. */
     async practice(title, frage = false) { await flush(); await chain; const pid = state.active, x = await api("POST", `/konzepte/${state.profiles[pid].concepts[title].sid}/lektion/ueben`, { frage }); version++; setProfile(pid, (p) => ({ ...p, chats: { ...p.chats, [title]: { ...x, typing: false } } })); quietly(pid); },
 

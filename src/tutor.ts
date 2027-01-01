@@ -1,7 +1,7 @@
 /** Die Hilfe-Leiter als reine Regel. Die KI beurteilt die Antwort und formuliert, dieser Code entscheidet, was als Nächstes passiert. */
-export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "rueckfrage", "anderes"] as const;
+export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "rueckfrage", "weiter", "anderes"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean };
+export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean; skip?: boolean };
 export type Chat = { phase: "vorwissen" | "leiter" | "transfer" | "feynman" | "verknuepfen" | "fertig"; stage: number; tries: number; maxStage: number; retry: number; seenBefore: string | null; msgs: Message[] };
 export type Move = { set: Partial<Chat>; say: string; rung?: number; tag?: string; gain: number; error?: boolean; q?: number; connect?: boolean };
 
@@ -21,6 +21,7 @@ export function move(c: Chat, v: Verdict): Move {
   // Nach dem Abschluss geht das Gespräch frei weiter. Es zählt nichts mehr, darum darf hier gefragt und vertieft werden.
   if (c.phase === "fertig") return stay("Das Konzept ist besprochen, das Gespräch geht frei weiter. Beantworte Fragen vollständig und mit einem Beispiel. Will die Person Verständnisfragen, stelle eine nach der anderen, insgesamt höchstens drei, und sag nach jeder Antwort, was stimmt und was fehlt. Geht es um das ganze Thema, frag nach dem Zusammenhang zwischen den Konzepten aus thema. Sag danach, was sitzt und was sich zu wiederholen lohnt. Hier darf eine Antwort auch ohne Frage enden.");
   if (v === "rueckfrage") return stay("Beantworte die Rückfrage zuerst richtig und verständlich, mit einem kurzen Beispiel. Verrät die Antwort die Lösung deiner offenen Frage, erkläre nur den Teil davor. Lade kurz zu weiteren Rückfragen ein und führe dann zur offenen Frage zurück.");
+  if (v === "weiter") return stay("Nimm den Wunsch auf und bring sofort neuen Stoff: Erkläre den nächsten Baustein des Konzepts, vor allem wie es funktioniert, in wenigen kurzen Sätzen mit einem Beispiel. Bestehe nicht auf dem Wortlaut der offenen Frage. Stelle danach eine neue Frage zum gerade Erklärten, die zum selben Schritt passt und Nachdenken verlangt.");
   const solve = (lead: string): Move => ({ set: { phase: "transfer", stage: 4, maxStage: 4, retry: 0 }, say: `${lead} Erkläre die vollständige Lösung verständlich. Stelle danach eine leichte neue Frage, in der dasselbe Wissen angewendet wird.`, rung: 4, gain: 0 });
   const next = (lead: string, error = false): Move => {
     const n = c.stage + 1; if (n >= 4) return { ...solve(lead), error };
@@ -35,18 +36,18 @@ export function move(c: Chat, v: Verdict): Move {
       if (c.tries + 1 >= 2) return next(v === "weiss_nicht" ? "Sag, dass das in Ordnung ist." : "Sag freundlich, was noch nicht stimmt.", v !== "weiss_nicht");
       return stay(v === "weiss_nicht" ? "Sag, dass das in Ordnung ist, und ermutige zu einer Vermutung. Verrate nichts." : "Sag freundlich, was schon stimmt und was noch nicht passt, und bitte um einen zweiten Versuch. Verrate die Lösung nicht.", { tries: c.tries + 1 }, v !== "weiss_nicht");
     case "transfer":
-      if (v === "richtig") return { set: { phase: "feynman", retry: 0 }, say: `Bestätige kurz mit Begründung. ${EXPLAIN}`, tag: "Erklären", gain: 1 };
+      if (v === "richtig") return { set: { phase: "feynman", retry: 0 }, say: `Bestätige kurz mit Begründung. ${EXPLAIN}`, tag: "Erklären", gain: c.maxStage >= 4 ? 1 : 2 };
       if (c.retry === 0 && v !== "frust") return stay("Gib einen kleinen Denkanstoß zur selben Frage und bitte um einen zweiten Versuch. Verrate die Lösung nicht.", { retry: 1 });
       return { set: { phase: "feynman", retry: 0 }, say: `Erkläre den Zusammenhang in zwei Sätzen. ${EXPLAIN}`, tag: "Erklären", gain: 0 };
     case "feynman": {
-      if (v !== "richtig" && c.retry === 0) return stay("Lob, was gelungen ist. Nenne genau einen Baustein, der noch fehlt, und bitte um eine Ergänzung.", { retry: 1 });
+      if (v !== "richtig" && c.retry === 0) return stay("Lob, was gelungen ist. Nenne genau einen Baustein, der noch fehlt, und bitte um eine Ergänzung. Gib keinen Satzanfang vor und sag die Lösung nicht vor.", { retry: 1 });
       const ok = v === "richtig";
       if (v === "frust") return { set: { phase: "fertig" }, say: "Zeig Verständnis, fasse das Konzept in zwei Sätzen richtig zusammen und schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 0, q: 2 };
       // Selbst erklären ist das Ziel des Gesprächs und zählt darum doppelt, außer die Lösung war vorher zu sehen.
       return { set: { phase: "verknuepfen", retry: 0 }, say: `${ok ? "Lob die Erklärung konkret." : "Danke für die Mühe und fasse das Konzept in zwei Sätzen richtig zusammen."} ${CONNECT}`, tag: "Verknüpfen", gain: ok ? (c.maxStage >= 4 ? 1 : 2) : 0, q: !ok ? 2 : c.maxStage >= 4 ? 3 : c.maxStage > 0 ? 4 : 5 };
     }
     case "verknuepfen": return good
-      ? { set: { phase: "fertig" }, say: "Greif die Verbindung auf: Sag, was daran passt, und wenn nötig, wo der Vergleich endet. Schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 1, connect: true }
+      ? { set: { phase: "fertig" }, say: "Greif die Verbindung auf: Sag, was daran passt, und wenn nötig, wo der Vergleich endet. Schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 0, connect: true }
       : { set: { phase: "fertig" }, say: "Nenne freundlich selbst eine passende Verbindung zu etwas Bekanntem und schließe das Gespräch ab. Stelle keine Frage mehr.", gain: 0 };
   }
 }

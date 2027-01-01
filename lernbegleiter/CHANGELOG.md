@@ -1,6 +1,11 @@
 # Changelog
-## Unveröffentlicht
-- Behoben: Am Ende eines Konzepts bot „Wo machen wir weiter?“ ein anderes Thema an, obwohl im aktuellen noch Konzepte offen waren.
+## 0.6.2
+- **Notiz:** Die geprüfte Lektion steht jetzt in der Notiz (Erklärung, Beispiel, Merksatz). Ältere Lektionen werden beim nächsten Öffnen übernommen.
+- **Mehr Tiefe:** Die Lektion erklärt auch, wie etwas funktioniert.
+- **Strengere Bewertung:** Nachsprechen und Ein-Wort-Antworten wie „hier“ zählen nicht mehr als richtig. Die Verbindung steht in der Notiz, gibt aber keine Mastery. Dafür zählt die Anwendung auf einen neuen Fall doppelt.
+- **Weiterlernen:** Wer im Gespräch weiterlernen will, bekommt neuen Stoff statt derselben Frage.
+- **Eigene Erklärung:** In die Notiz kommen nur inhaltliche Antworten.
+- Behoben: „Wo machen wir weiter?“ bietet ein anderes Thema erst an, wenn das aktuelle durchgearbeitet ist.
 ## 0.6.1
 - **Protokoll:** Jede Änderung über App oder MCP und jeder Fehler steht jetzt mit Methode, Pfad, Status, Dauer und Fehlertext im Add-on-Protokoll, ohne Inhalte. Abgebrochene Anfragen werden gemeldet.
 - **Lernkonzepte nachvollziehbar:** Das Protokoll meldet, wann ein Lernkonzept fertig ist und wie viele Konzepte beim Bestätigen wirklich im Ordner liegen. Liegt dort keines, steht eine Warnung im Protokoll.
