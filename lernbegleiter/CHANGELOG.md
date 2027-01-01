@@ -1,4 +1,6 @@
 # Changelog
+## Unveröffentlicht
+- Behoben: Am Ende eines Konzepts bot „Wo machen wir weiter?“ ein anderes Thema an, obwohl im aktuellen noch Konzepte offen waren.
 ## 0.6.1
 - **Protokoll:** Jede Änderung über App oder MCP und jeder Fehler steht jetzt mit Methode, Pfad, Status, Dauer und Fehlertext im Add-on-Protokoll, ohne Inhalte. Abgebrochene Anfragen werden gemeldet.
 - **Lernkonzepte nachvollziehbar:** Das Protokoll meldet, wann ein Lernkonzept fertig ist und wie viele Konzepte beim Bestätigen wirklich im Ordner liegen. Liegt dort keines, steht eine Warnung im Protokoll.

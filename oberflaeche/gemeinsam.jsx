@@ -487,8 +487,9 @@ export function TopicDialog({ onClose, start = "", tid: first = "", old }) {
 /** Am Ende eines Konzepts: Wo machen wir weiter? Der Tutor bleibt für Fragen da. */
 export function Weiter({ id, ask, typing }) {
   const { p, open, openTutor } = useApp(), c = p.concepts[id];
-  const same = nextUp(p, c.folder).filter((x) => x.id !== id), next = [...same, ...nextUp(p).filter((x) => x.id !== id && !same.includes(x))].slice(0, 2);
-  const all = Object.values(p.concepts).filter((x) => x.folder === c.folder && x.type !== "journal"), done = all.length > 1 && all.every((x) => p.chats[x.id]?.phase === "fertig" || ["sicher", "gemeistert"].includes(statusOf(x)));
+  const all = Object.values(p.concepts).filter((x) => x.folder === c.folder && x.type !== "journal"), through = all.every((x) => p.chats[x.id]?.phase === "fertig" || ["sicher", "gemeistert"].includes(statusOf(x))), done = all.length > 1 && through;
+  // Das Thema wechselt erst, wenn hier alles durchgearbeitet ist.
+  const next = nextUp(p, through ? "" : c.folder).filter((x) => x.id !== id).slice(0, 2);
   const q = (label, text) => <button type="button" className="btn still" disabled={typing} onClick={() => ask(text)}>{label}</button>;
   return <div className="weiter"><b>{done ? `Du hast „${topicOf(c.folder)}“ durchgearbeitet. Wo machen wir weiter?` : "Wo machen wir weiter?"}</b><div className="ende">
     {done && p.ai && q("Verständnisfragen zum ganzen Thema", "Stell mir Verständnisfragen zum ganzen Thema.")}
