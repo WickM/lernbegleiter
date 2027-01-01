@@ -3,6 +3,7 @@
 - **Notiz:** Die geprüfte Lektion steht jetzt in der Notiz (Erklärung, Beispiel, Merksatz). Ältere Lektionen werden beim nächsten Öffnen übernommen.
 - **Mehr Tiefe:** Die Lektion erklärt auch, wie etwas funktioniert.
 - **Strengere Bewertung:** Nachsprechen und Ein-Wort-Antworten wie „hier“ zählen nicht mehr als richtig. Die Verbindung steht in der Notiz, gibt aber keine Mastery. Dafür zählt die Anwendung auf einen neuen Fall doppelt.
+- **Bessere Fragen:** Der Tutor fragt nach Wie und Warum und neuen Fällen, nicht nach Wortlaut, offensichtlicher Auswahl oder schon Gesagtem.
 - **Weiterlernen:** Wer im Gespräch weiterlernen will, bekommt neuen Stoff statt derselben Frage.
 - **Eigene Erklärung:** In die Notiz kommen nur inhaltliche Antworten.
 - Behoben: „Wo machen wir weiter?“ bietet ein anderes Thema erst an, wenn das aktuelle durchgearbeitet ist.

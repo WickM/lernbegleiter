@@ -11,7 +11,7 @@ export const startChat = (title: string, seenBefore: string | null): Chat => ({ 
 export const startAfterLesson = (question: string, seenBefore: string | null, ask = false): Chat => ({ phase: "leiter", stage: 0, tries: 0, maxStage: 0, retry: 0, seenBefore, msgs: [{ id: "m0", who: "t", text: ask ? `Frag ruhig, was dir noch unklar ist. Wenn alles klar ist, probier es selbst: ${question}` : question, tag: "Selbst probieren" }] });
 
 const RUNG = ["eine Denkfrage, die zum Kern führt, ohne ihn zu verraten", "einen kleinen Hinweis und eine Frage dazu", "einen stärkeren Hinweis, zum Beispiel einen Vergleich, und eine Frage dazu", "eine Teillösung, bei der nur noch der letzte Schritt fehlt, und die Frage nach diesem Schritt"];
-const EXPLAIN = "Bitte darum, das Konzept jetzt mit eigenen Worten so zu erklären, dass ein Freund es versteht.";
+const EXPLAIN = "Bitte darum, jetzt mit eigenen Worten zu erklären, wie oder warum es funktioniert, so dass ein Freund es versteht. Frag nicht noch einmal nach dem, was schon gesagt wurde.";
 const CONNECT = "Frage zum Schluss, woran das erinnert, das schon bekannt ist: ein anderes Thema oder etwas aus dem Alltag.";
 
 export function move(c: Chat, v: Verdict): Move {

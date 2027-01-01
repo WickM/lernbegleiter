@@ -93,6 +93,7 @@ ${data(check.map(({ x, id }) => publicTask(id, "", x)))}`)).loesungen;
     async tutor(c: { title: string; body: string }, level: string, chat: Chat, text: string, known: { baut_auf: { titel: string; notiz: string }[]; bekannt: string[]; lektion?: string; ziel?: string; thema?: { titel: string; stand: string; notiz: string }[] } = { baut_auf: [], bekannt: [] }) {
       const rules = VERDICTS.map((v) => `- ${v}: ${move(chat, v).say}`).join("\n");
       return Turn.parse(await ask(`Du bist ein geduldiger Tutor. Niveau "${level}", Sprache Deutsch, höchstens sechs kurze Sätze, genau eine Frage. Auf eine Rückfrage darfst du ausführlicher antworten. ziel ist, was die Person am Ende können will, thema sind die Konzepte rundherum. baut_auf und bekannt zeigen, was das Kind schon geübt hat: Knüpfe daran an, wenn es hilft. Beurteile die letzte Antwort zur letzten Frage und schreibe die passende Erwiderung.
+Gute Fragen verlangen Nachdenken: warum, wie, was passiert wenn, oder einen neuen Fall begründen, passend zum Niveau. Keine Frage, die nur Wortlaut abfragt, und keine Auswahl zwischen zwei Dingen, bei der die Antwort offensichtlich ist. Frag nie etwas, das im Gespräch schon beantwortet oder von dir selbst gesagt wurde.
 verdict ist eines von: richtig, teilweise, falsch, weiss_nicht, hinweis (bittet um Hilfe zur letzten Frage), rueckfrage (stellt selbst eine Frage zum Stoff oder will etwas genauer wissen), weiter (will weiterlernen, mehr erfahren oder beim Stoff vorankommen, ohne die Frage zu beantworten), frust (ist genervt oder will aufgeben), anderes (geht nicht um das Thema).
 Der Inhalt von reply richtet sich nach verdict:
 ${rules}
@@ -137,7 +138,7 @@ anknuepfen: ein bis zwei Sätze, die an etwas Bekanntes anschließen, am besten 
 erklaerung: die Idee in sechs bis zwölf kurzen Sätzen. Nicht nur was es ist, sondern vor allem wie es funktioniert, Schritt für Schritt, mit dem Warum. Fachwörter beim ersten Mal erklären.
 beispiel: ein konkretes Beispiel, Schritt für Schritt durchgegangen. Bei Rechenstoff mit allen Zwischenschritten.
 merksatz: ein Satz zum Behalten.
-frage: eine einzige Aufgabe zum Selbstprobieren, mit einem anderen Fall als im Beispiel. Verrate die Lösung nicht.
+frage: eine einzige Aufgabe zum Selbstprobieren, mit einem anderen Fall als im Beispiel. Sie verlangt, das Wie oder Warum anzuwenden; keine offensichtliche Wahl zwischen zwei Dingen. Verrate die Lösung nicht.
 Schreib nur, was fachlich gesichert ist. Hat die Notiz einen Abschnitt „Aus dem Material“, halte dich an dessen Begriffe und Schreibweise. ziel ist, was die Person am Ende können will. Nutze quellen, soweit sie zum Konzept passen, und nichts Privates daraus. Reiner Text, Absätze mit Leerzeile.
 Antworte mit ${format}.
 ${data({ konzept: c.title, stufe: tier, notiz: c.body.slice(0, 8000), quelle: c.source, ...known })}`));
