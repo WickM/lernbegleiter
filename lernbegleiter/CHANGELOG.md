@@ -1,4 +1,7 @@
 # Changelog
+## 0.6.3
+- **Windmill-Flows:** Eine Tabelle ordnet jeder Funktion ihren Flow zu, Vorgaben sind eingebaut. Abweichungen stehen in `flows.json` im Konfigurationsordner des Add-ons. Die Option `lernkonzept_flow` entfällt.
+- Achtung: Mit `windmill_url` gehen jetzt auch neue Themen an Windmill. Abschalten mit `{"lernkonzept": ""}`.
 ## 0.6.2
 - **Notiz:** Die geprüfte Lektion steht jetzt in der Notiz (Erklärung, Beispiel, Merksatz). Ältere Lektionen werden beim nächsten Öffnen übernommen.
 - **Mehr Tiefe:** Die Lektion erklärt auch, wie etwas funktioniert.

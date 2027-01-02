@@ -1,5 +1,5 @@
 name: Lernbegleiter
-version: "0.6.2"
+version: "0.6.3"
 slug: lernbegleiter
 description: Selbst gehostete Lern-App für die Familie (Web, REST, MCP für OpenClaw)
 url: https://github.com/WickM/lernbegleiter
@@ -10,6 +10,9 @@ startup: application
 boot: auto
 webui: "http://[HOST]:[PORT:8080]"
 backup: cold
+map:
+  - type: addon_config
+    read_only: true
 ports:
   8080/tcp: 8080
 ports_description:
@@ -33,7 +36,6 @@ schema:
   windmill_url: url?
   windmill_token: password?
   windmill_workspace: str
-  lernkonzept_flow: str?
   aufgaben_freigeben: bool
   beispieldaten: bool
   tz: str

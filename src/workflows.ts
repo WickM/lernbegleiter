@@ -7,7 +7,7 @@ export type Workflows = ReturnType<typeof createWorkflows>;
 
 const Done = z.object({ completed: z.boolean(), success: z.boolean().nullish(), result: z.unknown().nullish() }); // Windmill schickt während des Laufs null
 
-export function createWorkflows(cfg: NonNullable<Config["workflows"]>, fetcher: typeof fetch = fetch, sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))) {
+export function createWorkflows(cfg: Omit<NonNullable<Config["workflows"]>, "paths">, fetcher: typeof fetch = fetch, sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))) {
   const base = `${cfg.url}/api/w/${encodeURIComponent(cfg.workspace)}`;
   const headers = { "content-type": "application/json", authorization: `Bearer ${cfg.token}` };
   return {

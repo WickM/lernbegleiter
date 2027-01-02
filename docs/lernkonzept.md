@@ -10,7 +10,7 @@ App: Lektion, Rückfragen, Verständnisfragen, nächste Sitzung
 
 | Einstellung | Add-on-Option | Wer erstellt |
 |---|---|---|
-| `LERNKONZEPT_FLOW` | `lernkonzept_flow` | Windmill-Flow. Hat Vorrang, braucht `WINDMILL_URL` und Token |
+| `lernkonzept` in `flows.json` | mit `windmill_url` vorbelegt | Windmill-Flow. Hat Vorrang, braucht `WINDMILL_URL` und Token |
 | `LERNAGENT_MODELL` | `lernagent_modell` | Lernagent über dasselbe Gateway wie der Tutor, braucht `LLM_URL` und Token |
 | beides leer | beides leer | KI aus `LLM_MODELL`, ohne Recherche und ohne Quellen |
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DEFAULT_FLOWS, loadFlows, type FlowPaths } from "../src/flows.ts";
 import { createServer, type Server } from "node:http";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ const PASSWORD = "familie-test-1", MCP = "m".repeat(32);
 const open: Server[] = []; after(() => open.forEach((s) => { s.close(); s.closeAllConnections(); }));
 const listen = (s: Server) => new Promise<string>((ok) => { open.push(s); s.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)); });
 
-async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string; flows?: Workflows; topicFlow?: string; agent?: string } = {}) {
+async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?: boolean; mcp?: string; flows?: Workflows; paths?: FlowPaths; agent?: string } = {}) {
   const clock = { now: new Date("2027-01-04T10:00:00Z") }, seen: any[] = [];
   let llm: Config["llm"] = null;
   if (o.llm) {
@@ -28,7 +29,7 @@ async function setup(o: { llm?: (prompt: string, req: any) => unknown; approve?:
     llm = { url, token: "geheim", model: "openclaw/lernen", timeoutMs: 5000, agent: o.agent ?? "" };
   }
   const cfg: Config = { port: 0, dataDir: ":memory:", tz: "Europe/Vienna", password: PASSWORD, mcpToken: o.mcp ?? MCP, approve: !!o.approve, llm };
-  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, flows: o.flows ?? null, topicFlow: o.topicFlow, now: () => clock.now });
+  const db = openDb(":memory:"), service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: llm ? createAi(llm) : null, flows: o.flows ?? null, paths: o.paths, now: () => clock.now });
   seed(service);
   const url = await listen(createServer(createApp(service, cfg)));
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { authorization: `Bearer ${PASSWORD}` }) => {
@@ -286,7 +287,7 @@ test("Einstellungen: Tippfehler werden beim Start erklärt", () => {
   const old = process.env, load = (x: Record<string, string>) => { process.env = { APP_PASSWORT: PASSWORD, ...x }; try { return loadConfig(); } finally { process.env = old; } };
   assert.equal(load({}).llm, null); assert.equal(load({ LLM_URL: "http://openclaw:18789/v1/" }).llm!.url, "http://openclaw:18789");
   assert.throws(() => load({ LLM_URL: "openclaw:18789" }), /LLM_URL/); assert.throws(() => load({ LLM_URL: "http://x", LLM_ZEITLIMIT_SEK: "zwei" }), /ZEITLIMIT/);
-  assert.throws(() => load({ LERNAGENT_MODELL: "openclaw/x" }), /LLM_URL/); assert.throws(() => load({ LERNKONZEPT_FLOW: "f/a/b" }), /WINDMILL_URL/);
+  assert.throws(() => load({ LERNAGENT_MODELL: "openclaw/x" }), /LLM_URL/);
   assert.throws(() => load({ TZ: "Europe/Wien" }), /Zeitzone/); assert.throws(() => load({ PORT: "acht" }), /PORT/); assert.throws(() => load({ MCP_TOKEN: "kurz" }), /24 Zeichen/);
 });
 
@@ -406,7 +407,7 @@ test("Lernkonzept: Lernagent erstellt es, geprüft, ohne Kreise, erst nach Best�
 
 test("Lernkonzept: Windmill-Flow, spätes Ergebnis nach einem Fehler, Verwerfen", async () => {
   const runs: any[] = []; let fail = false;
-  const { call, pid } = await setup({ topicFlow: "f/x/y", flows: { run: async (f: string, a: any) => { runs.push([f, a.auftrag.thema, a.auftrag.auftrag]); if (fail) throw new Error("kaputt"); return PLAN; } } });
+  const { call, pid } = await setup({ paths: { aufgaben: "", lernkonzept: "f/x/y" }, flows: { run: async (f: string, a: any) => { runs.push([f, a.auftrag.thema, a.auftrag.auftrag]); if (fail) throw new Error("kaputt"); return PLAN; } } });
   const go = async () => { const t = (await call("POST", `/api/profile/${pid}/lernkonzepte`, { thema: "Zelle" })).body; return until(async () => (await call("GET", `/api/lernkonzepte/${t.id}`)).body); };
   const a = await go(); assert.deepEqual([a.status, a.origin, a.proposals.length], ["fertig", "windmill", 3]); assert.deepEqual(runs[0], ["f/x/y", "Zelle", a.id]);
   fail = true; const b = await go(); assert.equal(b.status, "fehler"); assert.equal((await call("POST", `/api/lernkonzepte/${b.id}/ergebnis`, { konzepte: [] })).status, 400); assert.equal((await call("POST", `/api/lernkonzepte/${b.id}/ergebnis`, PLAN)).body.status, "fertig");
@@ -414,7 +415,7 @@ test("Lernkonzept: Windmill-Flow, spätes Ergebnis nach einem Fehler, Verwerfen"
 });
 
 test("Lernkonzept: über MCP mit und ohne Auftrag, fremder Auftrag abgelehnt", async () => {
-  let free: (x: unknown) => void = () => {}; const { url, call, pid } = await setup({ topicFlow: "f/x/y", flows: { run: () => new Promise((ok) => { free = ok; }) } });
+  let free: (x: unknown) => void = () => {}; const { url, call, pid } = await setup({ paths: { aufgaben: "", lernkonzept: "f/x/y" }, flows: { run: () => new Promise((ok) => { free = ok; }) } });
   const mcp = new Client({ name: "t", version: "1" }); await mcp.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp"), { requestInit: { headers: { authorization: `Bearer ${MCP}` } } }));
   const use = async (name: string, x: object) => { const r = await mcp.callTool({ name, arguments: { profil: pid, ...x } }) as any; return { error: !!r.isError, text: r.content[0].text as string }; };
   const t = (await call("POST", `/api/profile/${pid}/lernkonzepte`, { thema: "Zelle" })).body, plan = { thema: "Zelle", ordner: "Biologie/Zelle", konzepte: [{ titel: "Zelle", stufe: "stamm" }] };
@@ -469,4 +470,13 @@ test("Tutor: Weiterlernen bringt Stoff, zählt nicht und landet nicht in der eig
   c = await send("Licht spaltet Wasser."); assert.equal(c.phase, "verknuepfen"); assert.equal(await mastery(), 0.6);
   await send("hier"); assert.equal(await mastery(), 0.6);
   assert.match((await call("GET", `/api/konzepte/${cid}`)).body.body, /## Eigene Erklärung\nLicht spaltet Wasser\.\n/);
+});
+
+test("Flows: Vorgaben, eigene Datei überschreibt, Tippfehler werden erklärt", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "lb-")), "flows.json");
+  assert.deepEqual(loadFlows(file), DEFAULT_FLOWS);
+  writeFileSync(file, '{"lernkonzept":""}'); assert.deepEqual(loadFlows(file), { ...DEFAULT_FLOWS, lernkonzept: "" });
+  writeFileSync(file, '{"lernkonzpt":"f/a/b"}'); assert.throws(() => loadFlows(file), /gibt es nicht/);
+  writeFileSync(file, '{"aufgaben":"quatsch"}'); assert.throws(() => loadFlows(file), /Pfad eines Flows/);
+  writeFileSync(file, "{"); assert.throws(() => loadFlows(file), /kein gültiges JSON/);
 });

@@ -7,6 +7,7 @@ import { addToSection, move, setSection, startAfterLesson, startChat, type Chat,
 import { findConcept, prepare, publicMessages, type StoredMessage } from "./assistent.ts";
 import { tx } from "./db.ts";
 import { addDays, addNeeds, applyAnswer, streakOf, sm2, buildPlan, DEFAULT_RULES, isDate, isSafe, learningPath, statusOf, TIERS, today, waitsFor, type Memory, type Rules, type Step, type Tier } from "./learn.ts";
+import { DEFAULT_FLOWS, type FlowPaths } from "./flows.ts";
 // Fehlermeldungen der Prüfung auf Deutsch, wie der Rest der App.
 z.config(z.locales.de());
 import { gradeOf, parseCard, review } from "./srs.ts";
@@ -67,7 +68,8 @@ export const niveau = (p: { level: string; age: string; school?: string; grade?:
   return st ? `${base}, Österreich ${st} (Stoff und Schwierigkeit am Lehrplan dieser Stufe ausrichten)` : base;
 };
 
-export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; topicFlow?: string; now?: () => Date }) {
+export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; paths?: FlowPaths; now?: () => Date }) {
+  const paths = o.paths ?? { ...DEFAULT_FLOWS, lernkonzept: "" };
   const clock = () => (o.now?.() ?? new Date());
   const day0 = () => today(o.tz, clock());
   const stamp = () => clock().toISOString();
@@ -195,11 +197,11 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     try {
       const x = topicOrder(profile(pid), r as any);
       const open = () => get("SELECT status FROM topics WHERE id = ?", tid)?.status === "wartet"; // sonst inzwischen verworfen oder schon über MCP oder REST geliefert
-      const got = r.origin === "windmill" ? await o.flows!.run(o.topicFlow!, { auftrag: x }) : r.origin === "lernagent" ? await o.ai!.agentTopic(x) : await o.ai!.planTopic(x);
+      const got = r.origin === "windmill" ? await o.flows!.run(paths.lernkonzept, { auftrag: x }) : r.origin === "lernagent" ? await o.ai!.agentTopic(x) : await o.ai!.planTopic(x);
       if (open()) topicReady(tid, pid, TopicPlan.parse(got));
     } catch (e) { console.warn("Lernkonzept nicht erstellt:", (e as Error).message); run("UPDATE topics SET status = 'fehler', message = 'Das Lernkonzept ist nicht fertig geworden. Bitte versuch es gleich noch einmal.' WHERE id = ? AND status = 'wartet'", tid); }
   };
-  const topicBy = () => (o.topicFlow && o.flows ? "windmill" : o.ai?.hasAgent ? "lernagent" : o.ai ? "ki" : "");
+  const topicBy = () => (o.flows && paths.lernkonzept ? "windmill" : o.ai?.hasAgent ? "lernagent" : o.ai ? "ki" : "");
 
   /** Woran Lektion und Tutor anknüpfen können: die Voraussetzungen und alles, was schon geübt ist. */
   const knownTo = (c: Concept) => {
@@ -240,11 +242,11 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     return { waits, next: [...list.filter((c) => c.last_seen !== now), ...list.filter((c) => c.last_seen === now)] };
   };
 
-  const canGenerate = !!(o.ai || o.flows);
+  const taskFlow = !!(o.flows && paths.aufgaben), canGenerate = !!(o.ai || taskFlow);
   const FlowResult = z.object({ aufgaben: z.array(z.unknown()).max(60), verworfen: z.array(z.unknown()).max(60).default([]), protokoll: z.record(z.string(), z.unknown()).default({}) });
   /** Erstellen, Prüfen, Überarbeiten und Nachprüfen laufen in Windmill. Hier zählt nur, was das Format der App erfüllt. */
   const viaWindmill = async (c: { title: string; body: string; source: string }, level: string, ts: TaskType[], n: number, have: string[], wish: string) => {
-    const r = FlowResult.parse(await o.flows!.run("f/lernbegleiter/aufgaben_erstellen", { konzept: { title: c.title, body: c.body, source: c.source }, niveau: level, formate: ts.map((t) => FORMATS[t]), n, vorhanden: have.slice(0, 60), wunsch: wish }));
+    const r = FlowResult.parse(await o.flows!.run(paths.aufgaben, { konzept: { title: c.title, body: c.body, source: c.source }, niveau: level, formate: ts.map((t) => FORMATS[t]), n, vorhanden: have.slice(0, 60), wunsch: wish }));
     const xs = r.aufgaben.map((x) => TaskSchema.safeParse(x)).filter((x) => x.success).map((x) => x.data).filter((x) => ts.includes(x.t)).slice(0, n);
     const v = typeof r.protokoll.prompt_version === "string" ? ` (${r.protokoll.prompt_version})` : "";
     return { xs, origin: "windmill", note: r.verworfen.length ? `Die Prüfung in Windmill hat ${r.verworfen.length} Aufgaben verworfen${v}.` : "" };
@@ -259,7 +261,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         try {
           const c = concept(cid), p = profile(c.profile);
           const have = all("SELECT data FROM tasks WHERE cid = ?", cid).map((r) => questionOf(JSON.parse(r.data)));
-          const { xs, origin, note } = o.flows ? await viaWindmill(c, niveau(p), ts, n, have, wish ?? "") : { xs: await o.ai!.createTasks(c, niveau(p), ts, n, have, wish), origin: "ki", note: "" };
+          const { xs, origin, note } = taskFlow ? await viaWindmill(c, niveau(p), ts, n, have, wish ?? "") : { xs: await o.ai!.createTasks(c, niveau(p), ts, n, have, wish), origin: "ki", note: "" };
           const added = tx(db, () => addTasks(cid, xs, origin, machineStatus));
           run("UPDATE jobs SET status = 'fertig', added = ?, message = ? WHERE id = ?", added, [added < n ? `${n - added} Vorschläge haben die Prüfung nicht bestanden oder waren doppelt.` : "", note].filter(Boolean).join(" "), j.id);
         } catch (e) { run("UPDATE jobs SET status = 'fehler', message = ? WHERE id = ?", e instanceof z.ZodError ? "Die KI hat ein falsches Format geliefert." : String((e as Error).message).slice(0, 300), j.id); }

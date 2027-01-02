@@ -9,7 +9,7 @@ import { seed } from "./seed.ts";
 let cfg;
 try { cfg = loadConfig(); } catch (e) { console.error((e as Error).message); process.exit(1); }
 const db = openDb(cfg.dataDir);
-const service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: cfg.llm ? createAi(cfg.llm) : null, flows: cfg.workflows ? createWorkflows(cfg.workflows) : null, topicFlow: cfg.workflows?.topicFlow });
+const service = createService(db, { tz: cfg.tz, approve: cfg.approve, ai: cfg.llm ? createAi(cfg.llm) : null, flows: cfg.workflows ? createWorkflows(cfg.workflows) : null, paths: cfg.workflows?.paths });
 if (process.env.BEISPIELDATEN === "ja" && !service.profiles().length) seed(service);
 
 const save = () => { try { backup(db, cfg.dataDir, service.today()); } catch (e) { console.error("Sicherung fehlgeschlagen:", e); } };
