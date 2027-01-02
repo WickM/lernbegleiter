@@ -135,8 +135,8 @@ export function createStore(reducer, start, onError) {
       case "delEvent": return enqueue(pid, () => api("DELETE", `/termine/${a.id}`));
       case "resetChat": return old.chats[a.id] && enqueue(pid, () => api("DELETE", `/konzepte/${p.concepts[a.id].sid}/chat`));
       case "userMsg": return enqueue(pid, async () => {
-        try { await api("POST", `/konzepte/${p.concepts[a.id].sid}/chat`, { id: uid(), text: a.text }); }
-        catch (e) { setProfile(pid, (q) => ({ ...q, unsent: { ...q.unsent, [a.id]: a.text }, chats: { ...q.chats, [a.id]: { ...q.chats[a.id], typing: false, msgs: q.chats[a.id].msgs.slice(0, -1) } } })); throw e; }
+        try { await api("POST", `/konzepte/${p.concepts[a.id].sid}/chat`, { id: uid(), text: a.text, images: a.images || [] }); }
+        catch (e) { setProfile(pid, (q) => ({ ...q, unsent: { ...q.unsent, [a.id]: { text: a.text, images: a.images || [] } }, chats: { ...q.chats, [a.id]: { ...q.chats[a.id], typing: false, msgs: q.chats[a.id].msgs.slice(0, -1) } } })); throw e; }
       });
     }
   }
@@ -205,9 +205,9 @@ export function createStore(reducer, start, onError) {
     async practice(title, frage = false) { await flush(); await chain; const pid = state.active, x = await api("POST", `/konzepte/${state.profiles[pid].concepts[title].sid}/lektion/ueben`, { frage }); version++; setProfile(pid, (p) => ({ ...p, chats: { ...p.chats, [title]: { ...x, typing: false } } })); quietly(pid); },
 
     /* Assistent: p.assistant ist das Gespräch, p.asking die Nachricht, auf die er gerade antwortet. */
-    async askAssistant(text) {
-      const pid = state.active, set = (x) => setProfile(pid, (p) => ({ ...p, ...x })); set({ asking: text });
-      try { await flush(); await chain; const r = await api("POST", `/profile/${pid}/assistent`, { id: uid(), text }); version++; set({ assistant: r, asking: null }); } catch (e) { set({ asking: null }); throw e; }
+    async askAssistant(text, images = []) {
+      const pid = state.active, set = (x) => setProfile(pid, (p) => ({ ...p, ...x })); set({ asking: text || "Foto" });
+      try { await flush(); await chain; const r = await api("POST", `/profile/${pid}/assistent`, { id: uid(), text, images }); version++; set({ assistant: r, asking: null }); } catch (e) { set({ asking: null }); throw e; }
     },
     /** Führt einen Vorschlag aus (ok) oder verwirft ihn. */
     async decide(id, ok) { const pid = state.active; await flush(); await chain; const r = await api("POST", `/profile/${pid}/assistent/${id}`, { ok }); version++; setProfile(pid, (p) => ({ ...p, assistant: r })); await quietly(pid); },

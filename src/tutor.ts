@@ -1,7 +1,7 @@
 /** Die Hilfe-Leiter als reine Regel. Die KI beurteilt die Antwort und formuliert, dieser Code entscheidet, was als Nächstes passiert. */
 export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "rueckfrage", "weiter", "anderes"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean; skip?: boolean };
+export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean; skip?: boolean; fotos?: number; bild?: string };
 export type Chat = { phase: "vorwissen" | "leiter" | "transfer" | "feynman" | "verknuepfen" | "fertig"; stage: number; tries: number; maxStage: number; retry: number; seenBefore: string | null; msgs: Message[] };
 export type Move = { set: Partial<Chat>; say: string; rung?: number; tag?: string; gain: number; error?: boolean; q?: number; connect?: boolean };
 

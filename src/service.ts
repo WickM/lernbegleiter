@@ -45,7 +45,7 @@ export const Input = {
   generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES), wish: z.string().max(300).default("") }),
   run: z.object({ mode: z.enum(["quiz", "test", "karten"]), path: path.default(""), cids: ids.default([]), types: types.optional(), n: z.number().int().min(1).max(50).default(8), due: z.boolean().default(false) }),
   answer: z.object({ id: z.uuid().optional(), task: z.string(), answer: z.union([z.string().max(8000), z.array(z.string().max(1000)).max(10)]) }),
-  chat: z.object({ id: z.uuid(), text: z.string().trim().min(1).max(4000) }),
+  chat: z.object({ id: z.uuid(), text: z.string().trim().max(4000).default(""), images: z.array(z.base64()).max(4).default([]) }).refine((x) => x.text || x.images.length, "Bitte etwas schreiben oder ein Foto anhängen."),
   source: z.object({ id, name: z.string().trim().max(300).default(""), hint: z.string().trim().max(200).default(""), text: z.string().max(40_000).default(""), images: z.array(z.base64()).max(8).default([]) }).refine((x) => x.text.trim() || x.images.length, "Bitte ein Foto oder Text angeben."),
   event: z.object({ id, title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path: path.default(""), cids: ids.default([]), note: z.string().max(1000).default(""), done: z.boolean().default(false) }),
   eventPatch: z.object({ title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path, cids: ids, note: z.string().max(1000), done: z.boolean() }).partial(),
@@ -67,6 +67,14 @@ export const niveau = (p: { level: string; age: string; school?: string; grade?:
   const st = schulstufe(p);
   return st ? `${base}, Österreich ${st} (Stoff und Schwierigkeit am Lehrplan dieser Stufe ausrichten)` : base;
 };
+
+/** Prüft Fotos aus der App: nur JPEG, zusammen höchstens 14 MB. */
+function jpegs(list: string[]) {
+  const images = list.map((b) => Buffer.from(b, "base64"));
+  if (images.some((b) => b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff)) throw new AppError(400, "Fotos bitte als JPEG senden.");
+  if (images.reduce((n, b) => n + b.length, 0) > 14_000_000) throw new AppError(413, "Die Fotos sind zusammen zu groß.");
+  return images;
+}
 
 export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; paths?: FlowPaths; now?: () => Date }) {
   const paths = o.paths ?? { ...DEFAULT_FLOWS, lernkonzept: "" };
@@ -410,26 +418,27 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       if (chat.msgs.some((m) => m.id === x.id)) return chat;
       if (!o.ai) throw new AppError(503, "Der Tutor braucht eine KI. Bitte OpenClaw verbinden.");
       if (talking.has(cid)) throw new AppError(409, "Der Tutor schreibt noch.");
+      const images = jpegs(x.images);
       talking.add(cid);
       try {
         const known = knownTo(c), l = lessonOf(cid)?.lesson, ziel = topicFor(c)?.ziel;
         const thema = concepts(c.profile).filter((y) => y.id !== cid && y.type !== "journal" && y.path === c.path).slice(0, 20).map((y) => ({ titel: y.title, stand: statusOf(y, p.rules), notiz: chat.phase === "fertig" ? y.body.slice(0, 300) : "" }));
-        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }, images); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         return tx(db, () => {
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
           if (chat.phase !== "fertig" && !["anderes", "rueckfrage", "weiter"].includes(a.verdict)) { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
-          if (m.error) noteError(cid, a.error || `Antwort „${x.text.slice(0, 60)}“ passte noch nicht.`, null);
-          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...(["richtig", "teilweise", "falsch"].includes(a.verdict) ? {} : { skip: true }) }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
+          if (m.error) noteError(cid, a.error || `Antwort „${(x.text || a.bild).slice(0, 60)}“ passte noch nicht.`, null);
+          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...(images.length ? { fotos: images.length, bild: a.bild } : {}), ...(["richtig", "teilweise", "falsch"].includes(a.verdict) ? {} : { skip: true }) }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
           const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz", m.connect && "Verbindung in der Notiz"].filter(Boolean);
           if (changes.length) msgs.push({ id: randomUUID(), who: "s", text: changes.join(" · ") });
           if (m.q !== undefined) { // eigene Worte aus der letzten Phase in die Notiz
-            const from = chat.msgs.findLastIndex((y) => y.tag === "Erklären"), own = msgs.slice(from + 1).filter((y) => y.who === "u" && !y.skip).map((y) => y.text).join(" ");
+            const from = chat.msgs.findLastIndex((y) => y.tag === "Erklären"), own = msgs.slice(from + 1).filter((y) => y.who === "u" && !y.skip && y.text).map((y) => y.text).join(" ");
             if (own) run("UPDATE concepts SET body = ? WHERE id = ?", setSection(now.body, "Eigene Erklärung", own), cid);
           }
           if (m.connect) { // „Woran erinnert dich das?“: die eigene Antwort, wenn möglich als Link auf das andere Konzept
-            const to = known.bekannt.find((t) => t.toLowerCase() === a.verbindung.trim().toLowerCase()), own = x.text.replace(/\s+/g, " ").slice(0, 300);
+            const to = known.bekannt.find((t) => t.toLowerCase() === a.verbindung.trim().toLowerCase()), own = (x.text || a.bild).replace(/\s+/g, " ").slice(0, 300);
             run("UPDATE concepts SET body = ? WHERE id = ?", addToSection(now.body, "Verbindungen", to ? `- [[${to}]]: ${own}` : `- ${own}`), cid);
           }
           const next: Chat = { ...chat, ...m.set, msgs }; saveChat(cid, next); return next;
@@ -443,6 +452,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const p = profile(pid), old = helpOf(pid); if (old.some((m) => m.id === x.id)) return publicMessages(old);
       if (!o.ai) throw new AppError(503, "Der Assistent braucht eine KI. Bitte OpenClaw verbinden.");
       if (talking.has(pid)) throw new AppError(409, "Der Assistent schreibt noch.");
+      const images = jpegs(x.images);
       talking.add(pid);
       try {
         const cs = concepts(pid).filter((c) => c.type !== "journal"), now = day0(), refs = new Map<string, string>(), folders: Record<string, string[]> = {};
@@ -451,11 +461,11 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         near.forEach((e, i) => refs.set(`t${i + 1}`, e.id));
         const world = { heute: `${now}, ${new Date(`${now}T12:00:00Z`).toLocaleDateString("de-AT", { weekday: "long", timeZone: "UTC" })}`, ordner: folders, termine: near.map((e, i) => ({ termin: `t${i + 1}`, titel: e.title, typ: e.kind, tag: e.day, pfad: e.path, erledigt: e.done })),
           plaene: plans(pid).map((q) => ({ pfad: q.path, bis: q.end, offen: q.items.filter((s) => !s.done).length, heute: q.items.filter((s) => !s.done && s.day <= now).length })), faellig: cs.filter((c) => c.due !== null && c.due <= now).map((c) => c.title).slice(0, 40) };
-        const talk = old.slice(-12).map((m) => (m.who === "u" ? { mensch: m.text } : { assistent: m.text, ...(m.suggestions?.length ? { vorschlaege: m.suggestions.map((y) => `${y.title} (${y.state})`) } : {}) }));
-        let a; try { a = await o.ai.help(niveau(p), world, talk, x.text); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        const talk = old.slice(-12).map((m) => (m.who === "u" ? { mensch: m.text, ...(m.bild ? { auf_dem_foto: m.bild } : {}) } : { assistent: m.text, ...(m.suggestions?.length ? { vorschlaege: m.suggestions.map((y) => `${y.title} (${y.state})`) } : {}) }));
+        let a; try { a = await o.ai.help(niveau(p), world, talk, x.text, images); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         const { list, dropped } = prepare(a.schritte, { concepts: cs, events, refs });
         const reply = dropped ? `${a.reply}\n\n${list.length ? "Einen Teil davon" : "Das"} konnte ich nicht vorbereiten. Sag es mir bitte noch einmal genauer.` : a.reply;
-        return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
+        return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text, ...(images.length ? { fotos: images.length, bild: a.bild } : {}) }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
       } finally { talking.delete(pid); }
     },
     /** Führt einen Vorschlag aus oder verwirft ihn. Ein zweiter Tipp ändert nichts mehr. */
@@ -487,9 +497,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     createSource(pid: string, x: z.output<typeof Input.source>) {
       profile(pid); if (!o.ai) throw new AppError(503, "Zum Lesen braucht es eine KI. Bitte OpenClaw verbinden.");
       const id = x.id ?? randomUUID(), old = get("SELECT * FROM sources WHERE id = ? AND profile = ?", id, pid); if (old) return sourceView(old);
-      const images = x.images.map((b) => Buffer.from(b, "base64"));
-      if (images.some((b) => b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff)) throw new AppError(400, "Fotos bitte als JPEG senden.");
-      if (images.reduce((n, b) => n + b.length, 0) > 14_000_000) throw new AppError(413, "Die Fotos sind zusammen zu groß.");
+      const images = jpegs(x.images);
       tx(db, () => {
         run("INSERT INTO sources (id, profile, status, name, text, hint, created) VALUES (?,?,'wartet',?,?,?,?)", id, pid, x.name || (images.length ? "Foto" : "Eingefügter Text"), x.text, x.hint, stamp());
         images.forEach((b, n) => run("INSERT INTO images (source, n, data) VALUES (?,?,?)", id, n, b));

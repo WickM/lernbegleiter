@@ -30,7 +30,7 @@ export function apiRouter(service: Service, cfg: Config) {
   };
 
   const json = express.json({ limit: "1mb" }), photos = express.json({ limit: "20mb" });
-  r.use((q, s, next) => (/^\/profile\/[^/]+\/quellen\/?$/.test(q.path) ? next() : json(q, s, next)));
+  r.use((q, s, next) => (/^\/(profile\/[^/]+\/(quellen|assistent)|konzepte\/[^/]+\/chat)\/?$/.test(q.path) ? next() : json(q, s, next)));
   r.get("/status", (_q, s) => { s.json({ ok: true }); });
   r.post("/anmelden", (q, s) => {
     if (!checkPassword(z.object({ password: z.string().max(500) }).parse(q.body).password)) throw new AppError(401, "Das Passwort stimmt nicht.");
@@ -74,11 +74,11 @@ export function apiRouter(service: Service, cfg: Config) {
   r.patch("/konzepte/:id", (q, s) => { s.json(service.updateConcept(id(q), Input.conceptPatch.parse(q.body))); });
   r.delete("/konzepte/:id", (q, s) => { service.deleteConcept(id(q)); s.status(204).end(); });
 
-  r.post("/konzepte/:id/chat", async (q, s) => { s.json(await service.chat(id(q), Input.chat.parse(q.body))); });
+  r.post("/konzepte/:id/chat", photos, async (q, s) => { s.json(await service.chat(id(q), Input.chat.parse(q.body))); });
   r.delete("/konzepte/:id/chat", (q, s) => { service.resetChat(id(q)); s.status(204).end(); });
   r.delete("/fehler/:id", (q, s) => { service.deleteError(id(q)); s.status(204).end(); });
 
-  r.post("/profile/:id/assistent", async (q, s) => { s.json(await service.help(id(q), Input.chat.parse(q.body))); });
+  r.post("/profile/:id/assistent", photos, async (q, s) => { s.json(await service.help(id(q), Input.chat.parse(q.body))); });
   r.post("/profile/:id/assistent/:vorschlag", (q, s) => { s.json(service.decide(id(q), id(q, "vorschlag"), z.object({ ok: z.boolean() }).parse(q.body).ok)); });
   r.delete("/profile/:id/assistent", (q, s) => { service.resetHelp(id(q)); s.status(204).end(); });
 

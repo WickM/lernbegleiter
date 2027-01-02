@@ -480,3 +480,23 @@ test("Flows: Vorgaben, eigene Datei überschreibt, Tippfehler werden erklärt", 
   writeFileSync(file, '{"aufgaben":"quatsch"}'); assert.throws(() => loadFlows(file), /Pfad eines Flows/);
   writeFileSync(file, "{"); assert.throws(() => loadFlows(file), /kein gültiges JSON/);
 });
+
+test("Fotos im Chat: Tutor und Assistent bekommen das Bild, das Gespräch merkt sich den Inhalt", async () => {
+  const { call, pid, id, seen } = await setup({ llm: (p: any) => {
+    const t = Array.isArray(p) ? p[0].text : p;
+    return t.includes('"verdict"') ? { verdict: "rueckfrage", reply: "Schau auf die erste Zeile. Was fällt dir auf?", bild: "3/4 + 1/8" } : { reply: "Gern.", schritte: [], bild: "Vokabelliste" };
+  } });
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]).toString("base64"), cid = id("Lichtreaktion");
+  const parts = () => seen.at(-1).body.messages.at(-1).content;
+  const r = await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [jpg] });
+  assert.equal(r.status, 200); assert.equal(parts()[1].image_url.url, `data:image/jpeg;base64,${jpg}`);
+  assert.deepEqual([r.body.msgs[1].fotos, r.body.msgs[1].bild], [1, "3/4 + 1/8"]);
+  await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text: "und jetzt?" });
+  assert.match(parts(), /auf_dem_foto.{0,6}3\/4/);
+  const a = await call("POST", `/api/profile/${pid}/assistent`, { id: crypto.randomUUID(), text: "Karten daraus", images: [jpg] });
+  assert.equal(a.status, 200); assert.equal(a.body[0].fotos, 1); assert.equal(parts().length, 2);
+  assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID() })).status, 400);
+  assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [Buffer.from("PNG!").toString("base64")] })).status, 400);
+  const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(2_000_000)]).toString("base64");
+  assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [big] })).status, 200);
+});

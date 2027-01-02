@@ -1,4 +1,6 @@
 # Changelog
+## Unveröffentlicht
+- **Fotos im Chat:** Im Lern-Chat mit dem Tutor und beim Assistenten lassen sich bis zu vier Fotos anhängen, am Handy und am Computer (dort auch aus der Zwischenablage). Die Fotos gehen an die KI und werden nicht gespeichert. Das Gespräch merkt sich, was darauf stand.
 ## 0.6.3
 - **Windmill-Flows:** Eine Tabelle ordnet jeder Funktion ihren Flow zu, Vorgaben sind eingebaut. Abweichungen stehen in `flows.json` im Konfigurationsordner des Add-ons. Die Option `lernkonzept_flow` entfällt.
 - Achtung: Mit `windmill_url` gehen jetzt auch neue Themen an Windmill. Abschalten mit `{"lernkonzept": ""}`.
