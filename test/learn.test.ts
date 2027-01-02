@@ -83,3 +83,10 @@ test("Wissensbaum: Reihenfolge je Ordner, Warten ohne Sackgasse", () => {
   const w = waitsFor([c("s", "stamm", ["b"]), c("b", "blatt"), c("m", "ast", ["n"]), c("n", "ast", ["m"])], DEFAULT_RULES);
   assert.deepEqual([w.get("b"), w.get("s"), w.get("m"), w.get("n")], [[], ["b"], ["s"], ["s"]]);
 });
+
+test("Lernplan: Verschobenes bleibt, Folgeschritte rechnen ab dem neuen Tag", () => {
+  let n = 0; const p = buildPlan([{ ...fresh, id: "a", prereq: [] }, { ...fresh, id: "b", prereq: [] }], { start: "2027-01-04", end: "2027-01-20", minutes: 300, days: [true, true, true, true, true, true, true], rules: DEFAULT_RULES, newId: () => String(n++),
+    fixed: [{ id: "x", kind: "lernen", cid: "a", min: 10, day: "2027-01-08", done: false, moved: true }] });
+  const day = (kind: string, cid: string) => p.items.find((s) => s.kind === kind && s.cid === cid)?.day;
+  assert.deepEqual([day("lernen", "a"), day("karten", "a"), day("quiz", "a"), day("lernen", "b")], [undefined, "2027-01-09", "2027-01-11", "2027-01-04"]);
+});

@@ -1,5 +1,7 @@
 # Changelog
 ## 0.7.0
+- **Verschobene Schritte bleiben:** Beim Neuberechnen eines Lernplans behält ein verschobener Schritt seinen Tag, die Folgeschritte richten sich danach.
+- **Mehr Lernzeit:** Unter „Andere“ lässt sich die Zeit am Tag frei wählen, ab 5 Minuten. Die im Plan gewählte Zeit gilt jetzt auch, wenn sie über dem Profilwert liegt.
 - **Stoff eines Termins:** Konzepte und ganze Themen aus allen Fächern lassen sich auch nachträglich zuordnen. Ein Lernplan zum Termin wird neu gerechnet.
 - **Seitenleisten:** Am Computer links und rechts mit der Maus in der Breite ziehbar, Doppelklick setzt zurück.
 - Behoben: Ein neues Datum unter „Plan ändern“ wurde bei einem Plan mit Termin still verworfen. Jetzt verschiebt es den Termin, auch im Kalender.

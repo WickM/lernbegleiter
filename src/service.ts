@@ -35,8 +35,8 @@ const RulesSchema = z.object({ safe: z.number().min(0.05).max(0.95), master: z.n
 export const SCHOOLS = ["", "Volksschule", "Mittelschule", "AHS", "BHS", "andere"] as const;
 const school = z.enum(SCHOOLS), grade = z.number().int().min(0).max(13);
 export const Input = {
-  profile: z.object({ id, name, age: z.string().max(40).default(""), school: school.default(""), grade: grade.default(0), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(240).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
-  profilePatch: z.object({ name, age: z.string().max(40), school, grade, level, goal: z.string().max(300), minutes: z.number().int().min(5).max(240), rules: RulesSchema }).partial(),
+  profile: z.object({ id, name, age: z.string().max(40).default(""), school: school.default(""), grade: grade.default(0), level: level.default("einfach"), goal: z.string().max(300).default(""), minutes: z.number().int().min(5).max(1440).default(15), rules: RulesSchema.default(DEFAULT_RULES) }),
+  profilePatch: z.object({ name, age: z.string().max(40), school, grade, level, goal: z.string().max(300), minutes: z.number().int().min(5).max(1440), rules: RulesSchema }).partial(),
   concept: z.object({ id, title: name, path, body: z.string().max(50_000).default(""), source: z.string().max(300).default(""), tags: z.array(z.string().max(60)).max(20).default([]), prereq: ids.default([]), tier: tier.default(""), type: z.enum(["concept", "journal"]).default("concept"), sourceId: z.uuid().nullable().default(null), pages: z.array(z.number().int().min(0).max(7)).max(8).default([]), generate: z.boolean().default(false) }),
   conceptPatch: z.object({ title: name, path, body: z.string().max(50_000), source: z.string().max(300), tags: z.array(z.string().max(60)).max(20), prereq: ids, tier }).partial(),
   tree: z.object({ path }),
@@ -49,7 +49,7 @@ export const Input = {
   source: z.object({ id, name: z.string().trim().max(300).default(""), hint: z.string().trim().max(200).default(""), text: z.string().max(40_000).default(""), images: z.array(z.base64()).max(8).default([]) }).refine((x) => x.text.trim() || x.images.length, "Bitte ein Foto oder Text angeben."),
   event: z.object({ id, title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path: path.default(""), cids: ids.default([]), note: z.string().max(1000).default(""), done: z.boolean().default(false) }),
   eventPatch: z.object({ title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path, cids: ids, note: z.string().max(1000), done: z.boolean() }).partial(),
-  plan: z.object({ id, eventId: z.string().nullable().default(null), path: path.default(""), cids: ids.default([]), end: day.optional(), minutes: z.number().int().min(5).max(240).optional(), days: days.default([true, true, true, true, true, false, true]) }),
+  plan: z.object({ id, eventId: z.string().nullable().default(null), path: path.default(""), cids: ids.default([]), end: day.optional(), minutes: z.number().int().min(5).max(1440).optional(), days: days.default([true, true, true, true, true, false, true]) }),
   step: z.object({ done: z.boolean(), day }).partial(),
 };
 
@@ -117,10 +117,11 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
   const makePlan = (p: Profile, x: Omit<Plan, "items" | "missing"> & { items?: Step[] }, mayBeEmpty = false) => {
     const busy: Record<string, number> = {};
     plans(p.id).filter((q) => q.id !== x.id).flatMap((q) => q.items).filter((s) => !s.done).forEach((s) => { busy[s.day] = (busy[s.day] ?? 0) + s.min; });
-    const kept = (x.items ?? []).filter((s) => s.done);
     const cs = scope(concepts(p.id), x);
+    // Verschobenes bleibt, solange der Tag noch kommt, vor dem Ziel liegt und das Konzept noch dazugehört.
+    const kept = (x.items ?? []).filter((s) => s.done || (s.moved && s.day >= day0() && s.day <= x.end && cs.some((c) => c.id === s.cid)));
     if (!cs.length && !mayBeEmpty) throw new AppError(400, "Zu diesem Thema gibt es noch keine Konzepte.");
-    const b = buildPlan(cs, { start: day0(), end: x.end, minutes: x.minutes, days: x.days, busy, cap: p.minutes, exam: !!x.eventId && isExam(get("SELECT kind FROM events WHERE id = ?", x.eventId)?.kind), rules: p.rules, newId: randomUUID });
+    const b = buildPlan(cs, { start: day0(), end: x.end, minutes: x.minutes, days: x.days, busy, fixed: kept, cap: Math.max(p.minutes, x.minutes), exam: !!x.eventId && isExam(get("SELECT kind FROM events WHERE id = ?", x.eventId)?.kind), rules: p.rules, newId: randomUUID });
     const items = [...kept, ...b.items.filter((s) => !kept.some((k) => k.kind === s.kind && k.cid === s.cid))].sort((a, c) => a.day.localeCompare(c.day));
     return savePlan(p.id, { ...x, items, missing: b.missing });
   };
@@ -637,7 +638,7 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
     updateStep(planId: string, stepId: string, x: z.output<typeof Input.step>) {
       const row = get("SELECT * FROM plans WHERE id = ?", planId); if (!row) throw missing("Lernplan");
       const p = toPlan(row); if (!p.items.some((s) => s.id === stepId)) throw missing("Schritt");
-      return savePlan(row.profile, { ...p, items: p.items.map((s) => (s.id === stepId ? { ...s, ...x } : s)).sort((a, b) => a.day.localeCompare(b.day)) });
+      return savePlan(row.profile, { ...p, items: p.items.map((s) => (s.id === stepId ? { ...s, ...x, ...(x.day && x.day !== s.day ? { moved: true } : {}) } : s)).sort((a, b) => a.day.localeCompare(b.day)) });
     },
     deletePlan(id: string) { if (!run("DELETE FROM plans WHERE id = ?", id).changes) throw missing("Lernplan"); },
 

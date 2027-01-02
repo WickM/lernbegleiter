@@ -6,6 +6,7 @@ import Desktop from "./desktop.jsx";
 import Handy from "./handy.jsx";
 import { api, load, setOnLogout } from "./verbindung.js";
 import "./start.css";
+import { Minuten } from "./gemeinsam.jsx";
 
 /** Handy: Touch-Gerät mit kurzer Seite unter 600 px, auch quer gehalten, oder ein schmales Fenster. */
 const isPhone = () => window.innerWidth < 700 || (matchMedia("(pointer:coarse)").matches && Math.min(screen.width, screen.height) < 600);
@@ -34,7 +35,7 @@ function FirstProfile({ onDone }) {
     <label>Name<input autoFocus maxLength={60} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
     <label>Alter<select value={f.age} onChange={(e) => setF({ ...f, age: e.target.value })}><option value="">Auswählen</option>{AGES.map(([a]) => <option key={a}>{a}</option>)}</select></label>
     <label>Wofür lernst du?<input maxLength={300} placeholder="In der Schule sicherer werden" value={f.goal} onChange={(e) => setF({ ...f, goal: e.target.value })} /></label>
-    <label>Minuten am Tag<select value={f.minutes} onChange={(e) => setF({ ...f, minutes: +e.target.value })}>{[10, 15, 30, 45].map((m) => <option key={m}>{m}</option>)}</select></label>
+    <div><p className="feld">Minuten am Tag</p><Minuten value={f.minutes} onChange={(m) => setF((o) => ({ ...o, minutes: m }))} /></div>
     {msg && <p className="fehler" role="alert">{msg}</p>}<button type="submit" disabled={!f.name.trim() || !f.age || busy}>Profil anlegen</button></form>;
 }
 

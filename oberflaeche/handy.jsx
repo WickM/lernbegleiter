@@ -10,7 +10,7 @@ import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { TYPES, uebungen } from "./uebungen.jsx";
 import { assistent } from "./assistent.jsx";
 import { useAnhang, anhangText } from "./anhang.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, TierSelect, Needs, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe, Stoff } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, TierSelect, Needs, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe, Stoff, Minuten } from "./gemeinsam.jsx";
 
 /* ───────────────────────── 3 Lernplan und Kalender ───────────────────────── */
 
@@ -259,7 +259,7 @@ function PlanView({ refId }) {
     {termin ? <p>Der Plan endet am Tag vor dem Termin ({fmtDate(termin.day)}){EVENT_KIND[termin.kind].exam ? " mit einem Übungstest" : ""}.</p> : <>
       <label>Thema<select value={f.path} onChange={(e) => setF({ ...f, path: e.target.value })}>{[...new Set([...topics, f.path])].map((x) => <option key={x} value={x}>{x.replace(/\//g, " / ")}</option>)}</select></label>
       <label>Fertig bis<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(f.end)} onChange={(e) => e.target.value && setF({ ...f, end: clamp(fromIso(e.target.value), 1, 120) })} /></label></>}
-    <div><p className="feld">Minuten am Lerntag</p><div className="wahl" role="group" aria-label="Minuten am Lerntag">{[10, 15, 30, 45].map((m) => <button type="button" key={m} aria-pressed={f.minutes === m} onClick={() => setF({ ...f, minutes: m })}>{m}</button>)}</div></div>
+    <div><p className="feld">Minuten am Lerntag</p><Minuten value={f.minutes} onChange={(m) => setF((o) => ({ ...o, minutes: m }))} /></div>
     <div><p className="feld">Lerntage</p><div className="wahl" role="group" aria-label="Lerntage">{DAYS.map((d, i) => <button type="button" key={d} aria-pressed={f.days[i]} onClick={() => setF({ ...f, days: f.days.map((x, k) => k === i ? !x : x) })}>{d}</button>)}</div></div>
     <div className="aktionen"><button type="submit" className="btn" disabled={!f.days.some(Boolean)}>{plan ? "Plan neu berechnen" : "Plan vorschlagen"}</button>{plan && <button type="button" className="btn still" onClick={() => setEdit(false)}>Abbrechen</button>}</div></form></div>;
   const by = {}; plan.items.forEach((x) => (by[x.day] ||= []).push(x)); const done = plan.items.filter((x) => x.done).length;

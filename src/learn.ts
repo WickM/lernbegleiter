@@ -2,7 +2,7 @@
 export type Rules = { safe: number; master: number; gain: number; loss: number; newPerDay: number };
 export const DEFAULT_RULES: Rules = { safe: 0.5, master: 0.85, gain: 0.1, loss: 0.05, newPerDay: 20 };
 export type Memory = { mastery: number; ef: number; reps: number; interval: number; due: string | null; last_seen: string | null };
-export type Step = { id: string; kind: "lernen" | "karten" | "quiz" | "test"; cid: string | null; min: number; day: string; done: boolean };
+export type Step = { id: string; kind: "lernen" | "karten" | "quiz" | "test"; cid: string | null; min: number; day: string; done: boolean; moved?: boolean };
 
 const round2 = (x: number) => Math.round(x * 100) / 100;
 export const today = (tz: string, now = new Date()) => new Intl.DateTimeFormat("sv-SE", { timeZone: tz }).format(now);
@@ -74,7 +74,7 @@ export function waitsFor(cs: (Memory & Node)[], r: Rules, free = new Set<string>
 }
 
 /** Verteilt Lernen, Karten, Quiz und Test auf die Lerntage. Einen Test am Ende gibt es nur vor einer Prüfung (exam). busy: Minuten, die andere Pläne schon belegen. cap: Tagesbudget des Profils über alle Pläne. */
-export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; cap?: number; exam?: boolean; rules: Rules; newId: () => string }) {
+export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; minutes: number; days: boolean[]; busy?: Record<string, number>; cap?: number; fixed?: Step[]; exam?: boolean; rules: Rules; newId: () => string }) {
   const n = daysBetween(o.start, o.end);
   const learn = Array.from({ length: Math.max(0, n + 1) }, (_, i) => addDays(o.start, i)).filter((d) => o.days[weekday(d)]);
   const items: Step[] = []; let missing = 0;
@@ -83,7 +83,12 @@ export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; mi
   const free: Record<string, number> = Object.fromEntries(learn.map((d) => [d, Math.max(0, Math.min(o.minutes, (o.cap ?? o.minutes) - (o.busy?.[d] ?? 0)))]));
   const testMin = exam ? Math.min(o.minutes, 15) : 0;
   free[testDay]! -= testMin;
+  // Erledigte und selbst verschobene Schritte bleiben, wo sie sind. Sie belegen Zeit, und was auf sie folgt, rechnet ab ihrem Tag.
+  const fixed = [...(o.fixed ?? [])];
+  fixed.forEach((s) => { if (s.kind !== "test" && s.day in free) free[s.day]! -= s.min; });
   const put = (kind: Step["kind"], cid: string, min: number, from: string, optional = false) => {
+    const i = fixed.findIndex((s) => s.kind === kind && s.cid === cid);
+    if (i >= 0) return fixed.splice(i, 1)[0]!.day;
     const d = before.find((x) => x >= from && free[x]! >= min);
     if (!d) { if (!optional) missing++; return null; }
     free[d]! -= min; items.push({ id: o.newId(), kind, cid, min, day: d, done: false }); return d;
@@ -96,13 +101,13 @@ export function buildPlan(cs: PlanConcept[], o: { start: string; end: string; mi
       continue;
     }
     const d = put("lernen", c.id, 10, from); if (!d) continue;
-    from = d;
+    if (!o.fixed?.some((s) => s.kind === "lernen" && s.cid === c.id)) from = d; // ein verschobener Schritt zieht die anderen Konzepte nicht mit
     const k = put("karten", c.id, 5, addDays(d, 1)); if (k) put("quiz", c.id, 5, addDays(k, 2));
   }
   if (!exam) return { items: items.sort((a, b) => a.day.localeCompare(b.day)), missing };
   // Auffrischen: Wer vor dem Test länger als 4 Tage nicht dran war, bekommt in den letzten Tagen noch ein Quiz.
   const last = new Map<string, string>();
-  items.forEach((s) => { if (s.cid && (last.get(s.cid) ?? "") < s.day) last.set(s.cid, s.day); });
+  [...(o.fixed ?? []), ...items].forEach((s) => { if (s.cid && (last.get(s.cid) ?? "") < s.day) last.set(s.cid, s.day); });
   const refresh = [addDays(testDay, -3), o.start].sort()[1]!;
   for (const [c, d] of last) if (daysBetween(d, testDay) > 4) put("quiz", c, 5, refresh > d ? refresh : addDays(d, 1), true);
   items.push({ id: o.newId(), kind: "test", cid: null, min: testMin, day: testDay, done: false });

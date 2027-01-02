@@ -536,7 +536,7 @@ export function Onboarding({ fresh, onClose }) {
         <p className="feld">Sprache des Tutors</p><div className="wahl" role="group" aria-label="Niveau">{Object.entries(LEVELS).map(([k, v]) => <button type="button" key={k} aria-pressed={f.level === k} onClick={() => set({ level: k })}>{v}</button>)}</div>
         <div className="msg t"><span className="stufe">So würde der Tutor fragen</span><p>{PREVIEW[f.level]}</p></div></>}
       {i === 1 && <><label>Dein Ziel<input value={f.goal} placeholder="Die nächste Bio-Arbeit verstehen" onChange={(e) => set({ goal: e.target.value })} /></label><div className="wahl" role="group" aria-label="Vorschläge">{["In der Schule sicherer werden", "Im Beruf weiterkommen", "Aus Neugier"].map((g) => <button type="button" key={g} aria-pressed={f.goal === g} onClick={() => set({ goal: g })}>{g}</button>)}</div></>}
-      {i === 2 && <><div className="wahl gross" role="group" aria-label="Minuten am Tag">{[10, 15, 30, 45].map((m) => <button type="button" key={m} aria-pressed={f.minutes === m} onClick={() => set({ minutes: m })}>{m} Min.</button>)}</div><p>Lieber kurz und regelmäßig. Du kannst das jederzeit ändern.</p></>}
+      {i === 2 && <><Minuten gross value={f.minutes} onChange={(m) => set({ minutes: m })} /><p>Lieber kurz und regelmäßig. Du kannst das jederzeit ändern.</p></>}
       <div className="aktionen"><button type="submit" className="btn" disabled={!ready}>{i < 2 ? "Weiter" : fresh ? "Profil anlegen" : "Speichern"}</button>{i > 0 && <button type="button" className="btn still" onClick={() => setI(i - 1)}>Zurück</button>}<span className="muted rechts">Schritt {i + 1} von 3</span></div>
     </form></Modal>;
 }
@@ -606,4 +606,15 @@ export function Stoff({ value, onChange, titel }) {
     return <details key={o} open={start.has(o)}><summary>{o.replace(/\//g, " / ")}<small>{n} von {cs.length}</small></summary>
       <label className="haken"><input type="checkbox" checked={n === cs.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < cs.length; }} onChange={(e) => setze(cs.map((c) => c.id), e.target.checked)} /><b>Ganzes Thema</b></label>
       {cs.map((c) => <label key={c.id} className="haken"><input type="checkbox" checked={drin.has(c.id)} onChange={(e) => setze([c.id], e.target.checked)} />{c.id}</label>)}</details>; })}</div></div>;
+}
+
+const MINUTEN = [10, 15, 30, 45];
+/** Lernzeit am Tag: Vorgaben oder „Andere“ mit freier Eingabe ab 5 Minuten. */
+export function Minuten({ value, onChange, gross }) {
+  const [andere, setAndere] = useState(!MINUTEN.includes(value)), [text, setText] = useState(String(value));
+  return <><div className={gross ? "wahl gross" : "wahl"} role="group" aria-label="Minuten am Tag">
+    {MINUTEN.map((m) => <button type="button" key={m} aria-pressed={!andere && value === m} onClick={() => { setAndere(false); setText(String(m)); onChange(m); }}>{gross ? `${m} Min.` : m}</button>)}
+    <button type="button" aria-pressed={andere} onClick={() => setAndere(true)}>Andere</button></div>
+    {andere && <label>Minuten, ab 5<input type="number" inputMode="numeric" min={5} max={1440} required value={text} onChange={(e) => { setText(e.target.value); const n = Math.round(+e.target.value); if (n >= 5 && n <= 1440) onChange(n); }} />
+      {value >= 60 && <small className="muted">{Math.floor(value / 60)} h{value % 60 ? ` ${value % 60} min` : ""}</small>}</label>}</>;
 }

@@ -303,10 +303,10 @@ test("Testbefunde 26.12.: Tagesbudget, Termin-Verknüpfung, Vergangenheit, Fäch
   const e = (await call("POST", `/api/profile/${pid}/termine`, { title: "Mathe-SA", kind: "schularbeit", day: "2027-01-22", path: "Mathematik" })).body;
   const plan = (await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Mathematik/Bruchrechnen", end: "2027-01-30", minutes: 30 })).body;
   assert.equal(plan.eventId, e.id); assert.equal(plan.end, "2027-01-21");
-  // Alle Pläne zusammen bleiben im Tagesbudget des Profils (15 Minuten), außer am Prüfungstag selbst.
+  // Alle Pläne zusammen bleiben im Tagesbudget: Der Plan darf mit 30 Minuten über die 15 des Profils hinaus.
   const all = (await call("GET", `/api/profile/${pid}/lernplaene`)).body as any[], per: Record<string, number> = {};
   all.flatMap((p) => p.items.filter((s: any) => s.kind !== "test")).forEach((s: any) => { per[s.day] = (per[s.day] ?? 0) + s.min; });
-  assert.ok(Object.values(per).every((m) => m <= 15), JSON.stringify(per));
+  assert.ok(Object.values(per).every((m) => m <= 30), JSON.stringify(per));
   // Prüfmeldungen auf Deutsch.
   const bad = await call("POST", `/api/profile/${pid}/lernplaene`, { path: "Mathematik", end: "2027-01-20", minutes: 1 });
   assert.equal(bad.status, 400); assert.doesNotMatch(JSON.stringify(bad.body), /Too small|expected/);
@@ -502,4 +502,15 @@ test("Fotos im Chat: Tutor und Assistent bekommen das Bild, das Gespräch merkt 
   assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [Buffer.from("PNG!").toString("base64")] })).status, 400);
   const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(2_000_000)]).toString("base64");
   assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [big] })).status, 200);
+});
+
+test("Lernplan: ein verschobener Schritt übersteht das Neuberechnen, mehr als 240 Minuten gehen", async () => {
+  const { call, pid } = await setup();
+  const body = { path: "Biologie/Photosynthese", end: "2027-01-20", days: [true, true, true, true, true, true, true] };
+  const plan = (await call("POST", `/api/profile/${pid}/lernplaene`, { ...body, minutes: 30 })).body, first = plan.items[0];
+  await call("PATCH", `/api/lernplaene/${plan.id}/schritte/${first.id}`, { day: "2027-01-12" });
+  const again = await call("POST", `/api/profile/${pid}/lernplaene`, { ...body, id: plan.id, minutes: 600 });
+  assert.equal(again.status, 201); assert.equal(again.body.minutes, 600);
+  const same = again.body.items.filter((s: any) => s.kind === first.kind && s.cid === first.cid);
+  assert.deepEqual(same.map((s: any) => [s.day, s.moved]), [["2027-01-12", true]]);
 });
