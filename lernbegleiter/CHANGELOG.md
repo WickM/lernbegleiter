@@ -1,5 +1,8 @@
 # Changelog
 ## 0.7.0
+- **Stoff eines Termins:** Konzepte und ganze Themen aus allen Fächern lassen sich auch nachträglich zuordnen. Ein Lernplan zum Termin wird neu gerechnet.
+- **Seitenleisten:** Am Computer links und rechts mit der Maus in der Breite ziehbar, Doppelklick setzt zurück.
+- Behoben: Ein neues Datum unter „Plan ändern“ wurde bei einem Plan mit Termin still verworfen. Jetzt verschiebt es den Termin, auch im Kalender.
 - **Dateien im Chat:** Im Lern-Chat mit dem Tutor und beim Assistenten lassen sich Bilder, PDF und Word (.docx) hochladen, am Handy und am Computer. Bis zu acht Bilder oder PDF-Seiten auf einmal. Die Dateien werden nicht gespeichert, das Gespräch merkt sich, was darin stand.
 ## 0.6.3
 - **Windmill-Flows:** Eine Tabelle ordnet jeder Funktion ihren Flow zu, Vorgaben sind eingebaut. Abweichungen stehen in `flows.json` im Konfigurationsordner des Add-ons. Die Option `lernkonzept_flow` entfällt.

@@ -586,3 +586,24 @@ export function RulesDialog({ onClose }) {
 /** Lernplan anfordern: Der Server rechnet ihn (learn.ts), die Oberfläche zeigt bis dahin einen Platzhalter.
  *  Erledigte Schritte bleiben sichtbar. Nach dem Senden lädt die Verbindung die Fassung des Servers. */
 export const requestPlan = (f, old) => ({ eventId: null, cids: [], ...old, ...f, id: old?.id || f.id || uid(), items: (old?.items || []).filter((x) => x.done), missing: 0, pending: true });
+
+/** Stoff eines Termins: Konzepte aus allen Themen. Leere cids heißt weiterhin alles aus path, dann zählen später angelegte Konzepte mit. */
+export function Stoff({ value, onChange, titel }) {
+  const { p } = useApp();
+  const alle = Object.values(p.concepts).filter((c) => c.type !== "journal");
+  const imPfad = (path) => alle.filter((c) => path && inFolder(c, path)).map((c) => c.id);
+  const drin = new Set(value.cids.length ? value.cids : imPfad(value.path));
+  const ordner = [...new Set(alle.map((c) => c.folder))].sort((a, b) => a.localeCompare(b, "de"));
+  const [start] = useState(() => new Set(alle.filter((c) => drin.has(c.id)).map((c) => c.folder)));
+  const setze = (ids, an) => {
+    const neu = new Set(drin); ids.forEach((i) => (an ? neu.add(i) : neu.delete(i)));
+    const liste = alle.filter((c) => neu.has(c.id)); if (!liste.length && value.path) return; // leer hieße wieder: alles
+    const path = value.path || liste[0]?.folder || "", ganz = imPfad(path);
+    onChange({ path, cids: ganz.length === liste.length && ganz.every((i) => neu.has(i)) ? [] : liste.map((c) => c.id) });
+  };
+  if (!ordner.length) return null;
+  return <div><p className="feld">{titel}</p><div className="stoffwahl">{ordner.map((o) => { const cs = alle.filter((c) => c.folder === o), n = cs.filter((c) => drin.has(c.id)).length;
+    return <details key={o} open={start.has(o)}><summary>{o.replace(/\//g, " / ")}<small>{n} von {cs.length}</small></summary>
+      <label className="haken"><input type="checkbox" checked={n === cs.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < cs.length; }} onChange={(e) => setze(cs.map((c) => c.id), e.target.checked)} /><b>Ganzes Thema</b></label>
+      {cs.map((c) => <label key={c.id} className="haken"><input type="checkbox" checked={drin.has(c.id)} onChange={(e) => setze([c.id], e.target.checked)} />{c.id}</label>)}</details>; })}</div></div>;
+}

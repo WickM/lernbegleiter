@@ -10,7 +10,7 @@ import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { TYPES, uebungen } from "./uebungen.jsx";
 import { assistent } from "./assistent.jsx";
 import { useAnhang, anhangText } from "./anhang.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, TierSelect, Needs, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, TierSelect, Needs, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe, Stoff } from "./gemeinsam.jsx";
 
 /* ───────────────────────── 3 Lernplan und Kalender ───────────────────────── */
 
@@ -350,9 +350,6 @@ function TerminDialog({ id, day, onClose }) {
   const [f, setF] = useState(alt || { title: "", kind: "schularbeit", day: day ?? 0, path: "", cids: [], note: "", done: false });
   const [frei, setFrei] = useState(!orte.length || (!!alt?.path && !orte.includes(alt.path)));
   const set = (x) => setF((o) => ({ ...o, ...x })); const k = EVENT_KIND[f.kind];
-  const wahl = f.path && !frei ? konzepte(p).filter((c) => inFolder(c, f.path)) : [];
-  const drin = (c) => !f.cids.length || f.cids.includes(c.id);
-  const tippe = (c) => { const n = wahl.filter((x) => x.id === c.id ? !drin(x) : drin(x)).map((x) => x.id); if (n.length) set({ cids: n.length === wahl.length ? [] : n }); };
   const save = (ev) => { ev.preventDefault();
     const path = f.path.trim(); const e = { ...f, id: alt?.id || uid(), path, title: f.title.trim() || [k.label, path && topicOf(path)].filter(Boolean).join(" ") };
     dispatch({ type: "event", event: e }); // anderer Stoff oder neues Datum: Der Server rechnet den Lernplan neu, Erledigtes bleibt
@@ -362,7 +359,7 @@ function TerminDialog({ id, day, onClose }) {
     <label>Datum<input id="termin-datum" type="date" required value={isoDay(f.day)} onChange={(e) => e.target.value && set({ day: fromIso(e.target.value) })} /></label>
     <label>Fach oder Thema<select id="termin-thema" value={frei ? "*" : f.path} onChange={(e) => { const v = e.target.value; setFrei(v === "*"); set({ path: v === "*" ? "" : v, cids: [] }); }}><option value="">Keines</option>{orte.map((o) => <option key={o} value={o}>{o.replace(/\//g, " / ")}</option>)}<option value="*">Anderes Fach</option></select></label>
     {frei && <label>Name des Fachs<input id="termin-fach" value={f.path} placeholder="Geschichte" onChange={(e) => set({ path: e.target.value })} /></label>}
-    {wahl.length > 1 && <div><p className="feld">{k.exam ? "Was kommt dran?" : "Worum geht es?"}</p><div className="stoff">{wahl.map((c) => <label key={c.id} className="haken"><input type="checkbox" checked={drin(c)} onChange={() => tippe(c)} />{c.id}</label>)}</div></div>}
+    <Stoff titel={k.exam ? "Was kommt dran?" : "Worum geht es?"} value={f} onChange={set} />
     <label>Titel (freiwillig)<input id="termin-titel" value={f.title} placeholder={[k.label, f.path && topicOf(f.path)].filter(Boolean).join(" ")} onChange={(e) => set({ title: e.target.value })} /></label>
     <label>Notiz (freiwillig)<textarea id="termin-notiz" rows={2} value={f.note} placeholder="Seiten, Material, Raum" onChange={(e) => set({ note: e.target.value })} /></label>
     <div className="aktionen"><button type="submit" className="btn gross">{alt ? "Speichern" : "Eintragen"}</button></div></form></Modal>;
@@ -979,6 +976,7 @@ const CSS = `
 /* Assistent: Leiste, die von links aufgeht */
 .lb .veil:has(.lade){align-items:stretch;justify-content:flex-start;padding:0 44px 0 0}
 .lb .lade{display:flex;flex-direction:column;max-width:420px;height:100%;max-height:none;overflow:hidden;border-width:0 1px 0 0;border-radius:0 18px 18px 0;padding:calc(10px + env(safe-area-inset-top)) 0 0;animation:lb-lade .2s ease-out}.lb .lade header{padding:0 8px 0 18px;margin-bottom:4px}
+.lb .stoffwahl{max-height:240px;overflow-y:auto;border:1px solid var(--linie);border-radius:8px;padding:4px 10px;margin-bottom:12px}.lb .stoffwahl summary{padding:7px 0;cursor:pointer}.lb .stoffwahl summary small{margin-left:8px;color:var(--leise)}.lb .stoffwahl .haken{padding-left:18px}
 .lb .assistent{flex:1;display:flex;flex-direction:column;min-height:0}.lb .assistent .msg p{white-space:pre-wrap}.lb .assistent .eingabe{padding-inline:14px}.lb .assistent .eingabe form{display:flex;gap:8px}.lb .assistent .chips button{max-width:100%}.lb .assistent .eingabe .warnung{margin-bottom:8px}
 .lb .vorschlag{align-self:stretch;border:1px solid var(--linie);border-radius:10px;padding:12px 14px;background:var(--bg);overflow-wrap:break-word}.lb .vorschlag b{color:var(--stark);font-weight:600}.lb .vorschlag ul{list-style:none;color:var(--leise);font-size:15px;margin-top:2px}
 .lb .vorschlag .aktionen{margin-top:10px}.lb .vorschlag .btn.klein,.lb .btn.alle{margin:0;min-height:44px}.lb .btn.alle{align-self:flex-start;flex:none}.lb .vorschlag.verworfen{opacity:.6}

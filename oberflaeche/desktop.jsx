@@ -9,7 +9,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createCon
 import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
 import { useAnhang, anhangText } from "./anhang.jsx";
-import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
+import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe, Stoff } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
 /* ───────────────────────── 2 Grundlagen ───────────────────────── */
@@ -106,6 +106,21 @@ function reducer(s, a) {
 }
 
 /* ───────────────────────── 6 Ansichten ───────────────────────── */
+
+/** Griff zwischen Seitenleiste und Mitte. Ziehen ändert die Breite, Doppelklick stellt die Vorgabe wieder her. */
+function Griff({ seite, breite, setBreite }) {
+  const setze = (w) => setBreite((b) => ({ ...b, [seite]: w && Math.round(Math.max(220, Math.min(w, window.innerWidth * 0.4))) }));
+  const aktuell = (el) => (seite === "links" ? el.previousElementSibling : el.nextElementSibling).getBoundingClientRect().width;
+  const start = (e) => {
+    if (e.button !== 0) return; e.preventDefault();
+    const x0 = e.clientX, w0 = aktuell(e.currentTarget), dir = seite === "links" ? 1 : -1, root = e.currentTarget.closest(".lb");
+    const zieh = (m) => setze(w0 + dir * (m.clientX - x0));
+    const ende = () => { removeEventListener("pointermove", zieh); removeEventListener("pointerup", ende); removeEventListener("pointercancel", ende); root.classList.remove("zieht"); };
+    root.classList.add("zieht"); addEventListener("pointermove", zieh); addEventListener("pointerup", ende); addEventListener("pointercancel", ende);
+  };
+  return <div className={"griff " + seite} role="separator" aria-orientation="vertical" aria-label={`Breite der Seitenleiste ${seite}`} aria-valuenow={breite[seite] || undefined} tabIndex={0} title="Ziehen ändert die Breite, Doppelklick setzt zurück"
+    onPointerDown={start} onDoubleClick={() => setze(null)} onKeyDown={(e) => { const n = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (n) { e.preventDefault(); setze(aktuell(e.currentTarget) + (seite === "links" ? n : -n)); } }} />;
+}
 
 /* 6.1 Linke Seite: Assistent und Dateibaum */
 const { Assistant } = assistent({ useApp, Icon });
@@ -422,18 +437,25 @@ function PlanView({ preset }) {
   const plan = plans[planId(cur)];
   const topics = [...new Set(Object.values(p.concepts).filter((c) => c.type !== "journal").map((c) => c.folder))];
   const [edit, setEdit] = useState(!plan);
+  const [am, setAm] = useState(null); // neues Datum des Termins, zu dem der Plan gehört
   const blank = { path: topics[0] || "", cids: [], eventId: null, end: 13, minutes: p.minutes, days: [true, true, true, true, true, false, true] };
   const [f, setF] = useState(() => ev ? { ...blank, path: ev.path, cids: ev.cids, eventId: ev.id, end: Math.max(1, ev.day - 1) } : { ...blank, ...(preset && !plans[preset] ? { path: preset } : {}) });
   if (!topics.length) return <Empty />;
   const nameOf = (x) => (p.events || []).find((e) => e.id === x.eventId)?.title || topicOf(x.path);
   const save = (x) => dispatch({ type: "patchProfile", patch: { plans: { ...plans, [x.id]: x } } });
-  if (edit) return <div className="blatt plan"><h1>Lernplan erstellen</h1><form onSubmit={(e) => { e.preventDefault(); const x = requestPlan(f, f.eventId ? Object.values(plans).find((y) => y.eventId === f.eventId) : undefined); save(x); setCur(x.id); setEdit(false); }}>
+  const termin = f.eventId ? (p.events || []).find((e) => e.id === f.eventId) : null, tag = termin ? am ?? termin.day : 0;
+  if (edit) return <div className="blatt plan"><h1>{termin ? `Lernplan für ${termin.title}` : "Lernplan erstellen"}</h1><form onSubmit={(e) => { e.preventDefault();
+    // Ein anderes Datum verschiebt den Termin selbst, sonst stünde er im Kalender noch am alten Tag.
+    if (termin && tag !== termin.day) dispatch({ type: "event", event: { ...termin, day: tag } });
+    const x = requestPlan(termin ? { ...f, path: termin.path, cids: termin.cids, end: Math.max(0, tag - 1) } : f, f.eventId ? Object.values(plans).find((y) => y.eventId === f.eventId) : undefined); save(x); setCur(x.id); setAm(null); setEdit(false); }}>
+    {termin ? <><label>{termin.title} am<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(tag)} onChange={(e) => e.target.value && setAm(clamp(dayOffset(e.target.value), 1, 120))} /></label>
+      <p className="muted">Der Plan endet am Tag davor. <button type="button" className="wl" onClick={() => setDialog({ kind: "event", id: termin.id })}>Stoff am Termin ändern</button></p></> : <>
     <label>Thema<select value={f.path} onChange={(e) => setF({ ...f, path: e.target.value, cids: [] })}>{[...new Set([f.path, ...topics])].map((t) => <option key={t} value={t}>{t.replace(/\//g, " / ")}</option>)}</select></label>
     {f.cids.length > 0 && <p>Nur diese Konzepte: {f.cids.join(", ")}. <button type="button" className="wl" onClick={() => setF({ ...f, cids: [] })}>Ganzes Thema nehmen</button></p>}
-    <label>Ziel oder Prüfung am<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(f.end)} onChange={(e) => e.target.value && setF({ ...f, end: clamp(dayOffset(e.target.value), 1, 120) })} /></label>
+    <label>Ziel oder Prüfung am<input type="date" required min={isoDay(1)} max={isoDay(120)} value={isoDay(f.end)} onChange={(e) => e.target.value && setF({ ...f, end: clamp(dayOffset(e.target.value), 1, 120) })} /></label></>}
     <div><p className="feld">Minuten am Lerntag</p><div className="wahl" role="group" aria-label="Minuten am Lerntag">{[10, 15, 30, 45].map((m) => <button type="button" key={m} aria-pressed={f.minutes === m} onClick={() => setF({ ...f, minutes: m })}>{m}</button>)}</div></div>
     <div><p className="feld">Lerntage</p><div className="wahl" role="group" aria-label="Lerntage">{DAYS.map((d, i) => <button type="button" key={d} aria-pressed={f.days[i]} onClick={() => setF({ ...f, days: f.days.map((x, k) => k === i ? !x : x) })}>{d}</button>)}</div></div>
-    <div className="aktionen"><button type="submit" className="btn" disabled={!f.days.some(Boolean) || !scopeOf(p, f).length}>Plan vorschlagen</button>{plan && <button type="button" className="btn still" onClick={() => setEdit(false)}>Abbrechen</button>}</div></form></div>;
+    <div className="aktionen"><button type="submit" className="btn" disabled={!f.days.some(Boolean) || !scopeOf(p, termin || f).length}>Plan vorschlagen</button>{plan && <button type="button" className="btn still" onClick={() => setEdit(false)}>Abbrechen</button>}</div></form></div>;
   const by = {}; plan.items.forEach((x) => (by[x.day] ||= []).push(x)); const done = plan.items.filter((x) => x.done).length;
   const change = (id, x) => save({ ...plan, items: plan.items.map((y) => y.id === id ? { ...y, ...x } : y).sort((a, b) => a.day - b.day) });
   const nextDay = (d) => { for (let k = d + 1; k <= plan.end; k++) if (plan.days[weekday(k)]) return k; return null; };
@@ -446,7 +468,7 @@ function PlanView({ preset }) {
     {Object.entries(by).map(([d, xs]) => <section key={d} className={+d === 0 ? "heute" : ""}><h2>{+d === 0 ? "Heute" : `${DAYS[weekday(+d)]}, ${fmtDate(+d).slice(0, 6)}`}<span>{xs.reduce((a, x) => a + x.min, 0)} Min.</span></h2>
       {xs.map((x) => { const nd = x.kind === "test" ? null : nextDay(x.day); return <div className={x.done ? "schritt fertig" : "schritt"} key={x.id}><input type="checkbox" checked={x.done} aria-label="Erledigt" onChange={(e) => change(x.id, { done: e.target.checked })} />
         <button type="button" className="name" onClick={() => go({ ...x, path: plan.path, cids: plan.cids })}>{x.cid || topicOf(plan.path)}<small>{PLAN_KIND[x.kind]}, {x.min} Min.</small></button>{nd !== null && !x.done && <button type="button" className="spaeter" onClick={() => change(x.id, { day: nd })}>Verschieben</button>}</div>; })}</section>)}
-    <div className="aktionen"><button type="button" className="btn still" onClick={() => { setF({ ...plan, end: Math.max(1, plan.end) }); setEdit(true); }}>Plan ändern</button><button type="button" className="btn still" onClick={() => { setF({ ...blank, path: topics.find((t) => !Object.values(plans).some((x) => x.path === t)) || topics[0] }); setEdit(true); }}>Weiteren Plan erstellen</button><button type="button" className="btn still" onClick={() => open("calendar")}>Im Kalender ansehen</button><button type="button" className="btn still" onClick={() => setDialog({ kind: "test", path: plan.path })}>Test erstellen</button><button type="button" className="btn still" onClick={() => { const rest = others.find((k) => k !== cur); const n = { ...plans }; delete n[cur]; dispatch({ type: "patchProfile", patch: { plans: n } }); setCur(rest); if (!rest) { setF(blank); setEdit(true); } }}>Plan löschen</button></div></div>;
+    <div className="aktionen"><button type="button" className="btn still" onClick={() => { setF({ ...plan, end: Math.max(1, plan.end) }); setAm(null); setEdit(true); }}>Plan ändern</button><button type="button" className="btn still" onClick={() => { setF({ ...blank, path: topics.find((t) => !Object.values(plans).some((x) => x.path === t)) || topics[0] }); setEdit(true); }}>Weiteren Plan erstellen</button><button type="button" className="btn still" onClick={() => open("calendar")}>Im Kalender ansehen</button><button type="button" className="btn still" onClick={() => setDialog({ kind: "test", path: plan.path })}>Test erstellen</button><button type="button" className="btn still" onClick={() => { const rest = others.find((k) => k !== cur); const n = { ...plans }; delete n[cur]; dispatch({ type: "patchProfile", patch: { plans: n } }); setCur(rest); if (!rest) { setF(blank); setEdit(true); } }}>Plan löschen</button></div></div>;
 }
 
 /* 6.9 Kalender: eigene Einträge, dazu die Schritte aus den Lernplänen und fällige Wiederholungen */
@@ -569,14 +591,13 @@ function EventDialog({ id, day, onClose }) {
   const [plan, setPlan] = useState(false);
   const exam = EVENT_KIND[f.kind].exam, canPlan = exam && f.day > 0 && scopeOf(p, f).length > 0 && !Object.values(p.plans || {}).some((x) => x.eventId === f.id);
   const title = f.title.trim() || (f.path ? `${EVENT_KIND[f.kind].label} ${topicOf(f.path)}` : "");
-  const cs = Object.values(p.concepts).filter((c) => f.path && inFolder(c, f.path));
   return <Modal title={old ? "Eintrag bearbeiten" : "Neuer Eintrag"} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); if (!title) return; const n = { ...f, title, path: f.path.trim() };
     dispatch({ type: "event", event: n }); onClose(); if (plan && canPlan) open("plan", "neu:" + f.id); }}>
     <div className="wahl" role="group" aria-label="Art">{Object.entries(EVENT_KIND).map(([k, v]) => <button type="button" key={k} aria-pressed={f.kind === k} onClick={() => setF({ ...f, kind: k })}>{v.label}</button>)}</div>
     <label>Titel<input data-autofocus value={f.title} placeholder={title || "Schularbeit Mathematik"} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
     <div className="felder"><label>Datum<input type="date" required value={isoDay(f.day)} onChange={(e) => e.target.value && setF({ ...f, day: dayOffset(e.target.value) })} /></label>
       <label>Fach oder Thema<input list="themen" value={f.path} placeholder="Geschichte" onChange={(e) => setF({ ...f, path: e.target.value, cids: [] })} /><datalist id="themen">{[...new Set(topics.flatMap((t) => [t, t.split("/")[0]]))].map((t) => <option key={t} value={t} />)}</datalist></label></div>
-    {cs.length > 0 && <div><p className="feld">Was kommt vor?</p><div className="wahl" role="group" aria-label="Konzepte">{cs.map((c) => <button type="button" key={c.id} aria-pressed={f.cids.includes(c.id)} onClick={() => setF({ ...f, cids: f.cids.includes(c.id) ? f.cids.filter((x) => x !== c.id) : [...f.cids, c.id] })}>{c.id}</button>)}</div></div>}
+    <Stoff titel="Was kommt vor?" value={f} onChange={(x) => setF((o) => ({ ...o, ...x }))} />
     <label>Notiz<input value={f.note} placeholder="Buch Seite 40 bis 46" onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
     {canPlan && <label className="haken"><input type="checkbox" checked={plan} onChange={(e) => setPlan(e.target.checked)} />Danach einen Lernplan bis zum Tag davor erstellen</label>}
     <div className="aktionen"><button type="submit" className="btn" disabled={!title}>Speichern</button>{old && <button type="button" className="btn still" onClick={() => { dispatch({ type: "delEvent", id: f.id }); onClose(); }}>Löschen</button>}</div></form></Modal>;
@@ -641,6 +662,8 @@ export default function Desktop({ start, onError, onLogout }) {
   const [side, setSide] = useState("dateien");
   const [left, setLeft] = useState(() => window.innerWidth >= 1100);
   const [right, setRight] = useState(() => window.innerWidth >= 1100);
+  const [breite, setBreite] = useState(() => { try { return JSON.parse(localStorage.getItem("lb-breite")) || {}; } catch { return {}; } });
+  useEffect(() => { try { localStorage.setItem("lb-breite", JSON.stringify(breite)); } catch { /* privater Modus */ } }, [breite]);
   const p = s.profiles[s.active];
   applyRules(p);
   const due = Object.values(p.concepts).filter(isDue).sort((a, b) => a.due - b.due);
@@ -728,7 +751,7 @@ export default function Desktop({ start, onError, onLogout }) {
   const endDialog = () => setDialog(null);
 
   return <Ctx.Provider value={app}><style>{CSS}</style>
-    <div className="lb" data-lb-theme={s.theme} data-niveau={p.level}>
+    <div className="lb" data-lb-theme={s.theme} data-niveau={p.level} style={{ "--bl": breite.links ? breite.links + "px" : undefined, "--br": breite.rechts ? breite.rechts + "px" : undefined }}>
       <header className="kopf">
         <IconBtn n="left" label="Dateibaum ein- und ausblenden" aria-pressed={left} onClick={() => { setLeft(!left); if (window.innerWidth < 700) setRight(false); }} />
         <strong>Lernbegleiter</strong>
@@ -740,9 +763,9 @@ export default function Desktop({ start, onError, onLogout }) {
         <button type="button" className="ibtn tutorbtn" aria-pressed={right} title="Lernstand und Verknüpfungen ein- und ausblenden" onClick={() => { setRight(!right); if (window.innerWidth < 1100) setLeft(false); }}><Icon n="right" /><span>Details</span></button>
       </header>
       <main className="koerper">
-        {left && <><div className="decke links" onClick={() => setLeft(false)} /><Sidebar key={p.id} /></>}
+        {left && <><div className="decke links" onClick={() => setLeft(false)} /><Sidebar key={p.id} /><Griff seite="links" breite={breite} setBreite={setBreite} /></>}
         <div className={p.panes.length > 1 ? "mitte geteilt" : "mitte"}>{p.panes.map((_, i) => <Pane index={i} key={p.id + i} />)}</div>
-        {right && <><div className="decke rechts" onClick={() => setRight(false)} /><RightPanel /></>}
+        {right && <><div className="decke rechts" onClick={() => setRight(false)} /><Griff seite="rechts" breite={breite} setBreite={setBreite} /><RightPanel /></>}
       </main>
       <footer className="fuss"><button type="button" onClick={() => open("quiz", "due")}>{due.length} fällig</button><span aria-hidden="true">·</span><button type="button" onClick={() => fresh.length ? openNote(fresh[0].id) : open("topic", "")}>{fresh.length} neu heute</button><span aria-hidden="true">·</span><span title={p.ranking.map((r, i) => `${i + 1}. ${r.name}: ${r.current} (Rekord ${r.best}${r.joker ? "" : ", Joker verbraucht"})`).join("\n")}>Streak {p.streak} {p.streak === 1 ? "Tag" : "Tage"} · Rekord {p.streakInfo.best}{p.ranking.length > 1 && ` · Platz ${p.ranking.findIndex((r) => r.id === p.id) + 1} von ${p.ranking.length}`}</span><span className="rechts">{p.ai ? "" : "KI nicht verbunden"}</span><span>{p.name}</span></footer>
       {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
@@ -964,6 +987,11 @@ const CSS = `
 @media(pointer:coarse){.lb .row,.lb .chips button,.lb .umschalt,.lb .chatknopf button,.lb summary,.lb .zwei button{min-height:44px}.lb .kopf{height:52px}.lb .kopf button{height:44px;min-width:40px}.lb .tabs{height:46px}.lb .zu{padding:12px 8px}.lb .btn{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.lb .tippt i,.lb .lauf{animation:none}.lb *{transition:none!important}}
 .lb .left{transition:width .15s}.lb .left.breit{width:348px}
+.lb .griff{flex:none;width:7px;margin:0 -3px;z-index:20;cursor:col-resize;touch-action:none}.lb .griff:hover,.lb .griff:focus-visible,.lb.zieht .griff:active{background:var(--akzent);opacity:.5}.lb.zieht{cursor:col-resize;user-select:none}.lb.zieht .left{transition:none}
+@media(min-width:1100px){.lb .left,.lb .left.breit{width:var(--bl,272px)}.lb .left.breit{width:var(--bl,348px)}.lb .right{width:var(--br,372px)}}
+@media(min-width:1100px) and (max-width:1239px){.lb .right{width:var(--br,340px)}}
+@media(max-width:1099px){.lb .griff{display:none}}
+.lb .stoffwahl{max-height:240px;overflow-y:auto;border:1px solid var(--linie);border-radius:8px;padding:4px 10px;margin-bottom:12px}.lb .stoffwahl summary{padding:7px 0;cursor:pointer}.lb .stoffwahl summary small{margin-left:8px;color:var(--leise)}.lb .stoffwahl .haken{padding-left:18px}
 .lb .seitenwahl{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px 12px 6px}.lb .seitenwahl button{display:flex;align-items:center;justify-content:center;gap:7px;padding:6px;border-radius:6px;color:var(--leise)}.lb .seitenwahl button:hover{background:var(--hover)}.lb .seitenwahl [aria-pressed=true]{background:var(--hover);color:var(--stark);font-weight:500}
 .lb .assistent{flex:1;display:flex;flex-direction:column;min-height:0}.lb .assistent .log{flex:1;overflow-y:auto}.lb .assistent .msg p{white-space:pre-wrap}
 .lb .vorschlag{align-self:stretch;border:1px solid var(--linie);border-radius:8px;padding:10px 12px;background:var(--bg);overflow-wrap:break-word}.lb .vorschlag b{color:var(--stark);font-weight:600}.lb .vorschlag ul{list-style:none;color:var(--leise);font-size:14px;margin-top:2px}
