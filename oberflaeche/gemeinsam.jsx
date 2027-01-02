@@ -241,6 +241,7 @@ export function Properties({ c, compact }) {
 }
 
 export function Ladder({ chat }) {
+  if (chat.auftrag) return <p className="muted auftrag">Du bestimmst: {chat.auftrag}</p>;
   const on = chat.phase === "leiter";
   const label = on ? `${RUNGS[chat.stage]}, Versuch ${Math.min(chat.tries + 1, 2)} von 2`
     : chat.phase === "vorwissen" ? "Erst dein Vorwissen, dann Hilfe" : chat.phase === "fertig" ? "Geschafft" : chat.phase === "verknuepfen" ? "Jetzt mit Bekanntem verbinden" : "Hilfe zurückgenommen, du übernimmst";

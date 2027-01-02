@@ -514,3 +514,23 @@ test("Lernplan: ein verschobener Schritt übersteht das Neuberechnen, mehr als 2
   const same = again.body.items.filter((s: any) => s.kind === first.kind && s.cid === first.cid);
   assert.deepEqual(same.map((s: any) => [s.day, s.moved]), [["2027-01-12", true]]);
 });
+
+test("Freier Modus: eigener Auftrag, Stoff in die Notiz, nur sechs Antworten zählen", async () => {
+  let urteil = "", ende = false;
+  const { call, id, seen } = await setup({ llm: (p: any) => {
+    const t = Array.isArray(p) ? p[0].text : p;
+    if (t.includes('"verdict"')) return { verdict: "auftrag", reply: "Gern." };
+    return { reply: "Was ist Chlorophyll?", auftrag: "abfragen", material: urteil ? "" : "## Seite 12\nChlorophyll ist grün.", urteil, fehler: "", ende };
+  } });
+  const cid = id("Lichtreaktion"), send = async (text: string) => (await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), text })).body;
+  const first = await send("Ich habe Seite 12 gelernt, prüf mich ab");
+  assert.equal(first.auftrag, "abfragen"); assert.match(first.stoff, /Chlorophyll ist grün/);
+  const body = (await call("GET", `/api/konzepte/${cid}`)).body.body;
+  assert.match(body, /## Aus dem Material\nSeite 12\nChlorophyll ist grün\./);
+  urteil = "richtig"; const seenBefore = seen.length;
+  const mastery: number[] = [];
+  for (let i = 0; i < 8; i++) { await send("grün"); mastery.push((await call("GET", `/api/konzepte/${cid}`)).body.mastery); }
+  assert.equal(seen.length - seenBefore, 8, "im freien Modus nur ein KI-Aufruf je Nachricht");
+  assert.ok(mastery[0]! > 0); assert.equal(mastery[5], mastery[7]);
+  ende = true; const done = await send("fertig"); assert.equal(done.auftrag, undefined); assert.equal(done.stoff, undefined);
+});

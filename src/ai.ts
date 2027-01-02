@@ -60,7 +60,8 @@ export function createAi(cfg: NonNullable<Config["llm"]>, fetcher: typeof fetch 
     return readJson(answer);
   }
 
-  const Turn = z.object({ verdict: z.enum(VERDICTS), reply: z.string().trim().min(1).max(3000), error: z.string().max(200).default(""), verbindung: z.string().max(200).catch(""), bild: Seen });
+  const Turn = z.object({ verdict: z.enum([...VERDICTS, "auftrag"]), reply: z.string().trim().min(1).max(3000), error: z.string().max(200).default(""), verbindung: z.string().max(200).catch(""), bild: Seen });
+  const Free = z.object({ reply: z.string().trim().min(1).max(6000), auftrag: z.string().transform((x) => x.trim().slice(0, 200)).catch(""), material: z.string().transform((x) => x.trim().slice(0, 8000)).catch(""), urteil: z.enum(["", "richtig", "teilweise", "falsch"]).catch(""), fehler: z.string().transform((x) => x.slice(0, 200)).catch(""), ende: z.boolean().catch(false), bild: Seen });
   const Reading = z.object({ text: z.string().max(40_000), path: z.string().max(200).default(""), proposals: z.array(z.object({ title: z.string().trim().min(1).max(120), note: z.string().max(3000).default(""), unsure: z.string().max(300).default(""), page: z.number().int().min(1).max(8).default(1), stufe: TierSchema, baut_auf: Needs })).max(20), pages: z.array(z.object({ page: z.number().int().min(1).max(8), problem: z.string().max(300) })).max(8).default([]) });
   const part = z.string().trim().min(1).max(3000);
   const LessonSchema = z.object({ anknuepfen: part, erklaerung: part, beispiel: part, merksatz: part, frage: part });
@@ -98,7 +99,7 @@ ${data(check.map(({ x, id }) => publicTask(id, "", x)))}`)).loesungen;
       const rules = VERDICTS.map((v) => `- ${v}: ${move(chat, v).say}`).join("\n");
       return Turn.parse(await ask(`Du bist ein geduldiger Tutor. Niveau "${level}", Sprache Deutsch, höchstens sechs kurze Sätze, genau eine Frage. Auf eine Rückfrage darfst du ausführlicher antworten. ziel ist, was die Person am Ende können will, thema sind die Konzepte rundherum. baut_auf und bekannt zeigen, was das Kind schon geübt hat: Knüpfe daran an, wenn es hilft. Beurteile die letzte Antwort zur letzten Frage und schreibe die passende Erwiderung.
 Gute Fragen verlangen Nachdenken: warum, wie, was passiert wenn, oder einen neuen Fall begründen, passend zum Niveau. Keine Frage, die nur Wortlaut abfragt, und keine Auswahl zwischen zwei Dingen, bei der die Antwort offensichtlich ist. Frag nie etwas, das im Gespräch schon beantwortet oder von dir selbst gesagt wurde.
-verdict ist eines von: richtig, teilweise, falsch, weiss_nicht, hinweis (bittet um Hilfe zur letzten Frage), rueckfrage (stellt selbst eine Frage zum Stoff oder will etwas genauer wissen), weiter (will weiterlernen, mehr erfahren oder beim Stoff vorankommen, ohne die Frage zu beantworten), frust (ist genervt oder will aufgeben), anderes (geht nicht um das Thema).
+verdict ist eines von: richtig, teilweise, falsch, weiss_nicht, hinweis (bittet um Hilfe zur letzten Frage), rueckfrage (stellt selbst eine Frage zum Stoff oder will etwas genauer wissen), weiter (will weiterlernen, mehr erfahren oder beim Stoff vorankommen, ohne die Frage zu beantworten), frust (ist genervt oder will aufgeben), auftrag (sagt selbst, wie sie lernen will, zum Beispiel abgefragt werden, nur Vokabeln, Prüfung üben, oder nennt eigenes Material wie gelernte Seiten, auf das sie geprüft werden will; reply bleibt dann kurz), anderes (geht nicht um das Thema).
 Der Inhalt von reply richtet sich nach verdict:
 ${rules}
 Sei beim Urteil streng: richtig nur, wenn die Antwort die Frage inhaltlich trägt. Ein einzelnes Wort ohne Aussage wie "hier", "ja" oder "überall" ist nie richtig.
@@ -108,6 +109,23 @@ ${chat.phase === "verknuepfen" ? "Gefragt war nach einer Verbindung zu Bekanntem
 ${images.length ? "Die Fotos gehören zur Antwort: Beurteile, was darauf steht, zusammen mit dem Text. Zeigt das Foto eine eigene Aufgabe oder Frage zum Stoff, ist verdict rueckfrage." : ""}${seen(images.length)}
 Antworte mit {"verdict":"…","reply":"…","error":"","verbindung":""${images.length ? ',"bild":"…"' : ""}}.
 ${data({ konzept: c.title, notiz: c.body.slice(0, 6000), ...known, gespraech: chat.msgs.filter((m) => m.who !== "s").slice(-16).map((m) => ({ [m.who === "t" ? "tutor" : "kind"]: m.text, ...(m.bild ? { auf_dem_foto: m.bild } : {}) })), antwort: text, ...(docs.length ? { dateien: docs } : {}) })}`, images));
+    },
+
+    /** Freier Modus: Die Person bestimmt, wie gelernt wird. Der Auftrag an die KI bleibt bewusst offen. */
+    async frei(c: { title: string; body: string }, level: string, chat: Chat, text: string, images: Buffer[] = [], docs: Doc[] = []) {
+      return Free.parse(await ask(`Du bist ein Tutor für ein Kind oder eine jugendliche Person. Niveau "${level}", Sprache Deutsch.
+Die Person sagt dir, wie sie lernen will. Richte dich danach: abfragen, erklären, Karten durchgehen, eine Prüfung nachstellen oder etwas anderes. Ist unklar, was sie will, frag kurz nach. Eine Frage auf einmal.
+Nennt oder schickt sie Material, prüfe nur, was darin steht (stoff und die neuen Dateien), und erfinde nichts dazu. Ohne Material gilt die notiz. Fehlt dir der Inhalt, etwa bei bloßen Seitenzahlen, bitte um ein Foto oder die Datei.
+Sei ehrlich, wenn eine Antwort falsch ist, und sag, was richtig wäre. Erklären ist erlaubt, eine Hausübung fertig lösen nicht. Bei Sorgen, Angst oder Gefahr: Nimm es ernst und rate, mit einer Vertrauensperson zu sprechen.
+Felder:
+reply: deine Antwort an die Person.
+auftrag: in einem kurzen Satz, wie sie gerade lernen will. Bleibt bestehen, bis sie etwas anderes sagt.
+material: nur wenn diese Nachricht neuen Lernstoff mitbringt: der Stoff daraus, vollständig und sachlich, ohne Namen und Noten. Sonst leer. Sag in reply kurz, was du übernommen hast.
+urteil: nur wenn die Nachricht eine Antwort auf deine letzte Frage zum Stoff ist: richtig, teilweise oder falsch. Sonst leer.
+fehler: bei teilweise oder falsch das Missverständnis in einem kurzen Satz, sonst leer.
+ende: true, wenn die Person fertig ist oder nicht mehr so weitermachen will. Sag dann, was sitzt und was sie sich noch ansehen soll.${seen(images.length)}
+Antworte mit {"reply":"…","auftrag":"…","material":"","urteil":"","fehler":"","ende":false${images.length ? ',"bild":"…"' : ""}}.
+${data({ konzept: c.title, auftrag: chat.auftrag ?? "", stoff: chat.stoff ?? "", notiz: c.body.slice(0, 6000), gespraech: chat.msgs.filter((m) => m.who !== "s").slice(-24).map((m) => ({ [m.who === "t" ? "tutor" : "kind"]: m.text, ...(m.bild ? { auf_dem_foto: m.bild } : {}) })), nachricht: text, ...(docs.length ? { dateien: docs } : {}) })}`, images));
     },
 
     /** Liest Fotos oder Text und schlägt höchstens acht Konzepte vor. */

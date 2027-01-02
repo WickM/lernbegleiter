@@ -2,7 +2,9 @@
 export const VERDICTS = ["richtig", "teilweise", "falsch", "weiss_nicht", "hinweis", "frust", "rueckfrage", "weiter", "anderes"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 export type Message = { id: string; who: "t" | "u" | "s"; text: string; rung?: number; tag?: string; end?: boolean; skip?: boolean; fotos?: number; dateien?: string[]; bild?: string };
-export type Chat = { phase: "vorwissen" | "leiter" | "transfer" | "feynman" | "verknuepfen" | "fertig"; stage: number; tries: number; maxStage: number; retry: number; seenBefore: string | null; msgs: Message[] };
+export type Chat = { phase: "vorwissen" | "leiter" | "transfer" | "feynman" | "verknuepfen" | "fertig"; stage: number; tries: number; maxStage: number; retry: number; seenBefore: string | null; msgs: Message[];
+  /** Freier Modus: so will die Person gerade lernen. stoff ist das Material dazu, punkte zählt die schon gewerteten Antworten. */
+  auftrag?: string; stoff?: string; punkte?: number };
 export type Move = { set: Partial<Chat>; say: string; rung?: number; tag?: string; gain: number; error?: boolean; q?: number; connect?: boolean };
 
 export const startChat = (title: string, seenBefore: string | null): Chat => ({ phase: "vorwissen", stage: 0, tries: 0, maxStage: 0, retry: 0, seenBefore, msgs: [{ id: "m0", who: "t", text: `Was weißt du schon über „${title}“?` }] });

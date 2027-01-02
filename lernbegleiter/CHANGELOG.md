@@ -1,5 +1,6 @@
 # Changelog
 ## 0.7.0
+- **Lernen, wie du willst:** Im Tutor-Chat sagen, wie gelernt werden soll, zum Beispiel „Ich habe diese Seiten gelernt, prüf mich ab“. Der Tutor übernimmt den Stoff in die Notiz und fragt nur daraus. Ohne Wunsch bleibt die Hilfe-Leiter.
 - **Verschobene Schritte bleiben:** Beim Neuberechnen eines Lernplans behält ein verschobener Schritt seinen Tag, die Folgeschritte richten sich danach.
 - **Mehr Lernzeit:** Unter „Andere“ lässt sich die Zeit am Tag frei wählen, ab 5 Minuten. Die im Plan gewählte Zeit gilt jetzt auch, wenn sie über dem Profilwert liegt.
 - **Stoff eines Termins:** Konzepte und ganze Themen aus allen Fächern lassen sich auch nachträglich zuordnen. Ein Lernplan zum Termin wird neu gerechnet.

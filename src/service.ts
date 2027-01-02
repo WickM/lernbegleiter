@@ -428,11 +428,40 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       const images = jpegs(x.images);
       talking.add(cid);
       try {
+        const unreachable = (e: unknown) => { console.warn("Tutor nicht erreichbar:", (e as Error).message); return new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); };
+        /** Freier Modus: Die KI gestaltet, Lernstand und Notiz rechnet und schreibt der Server. */
+        const free = async () => {
+          let a; try { a = await o.ai!.frei(c, niveau(p), chat, x.text, images, x.dokumente); } catch (e) { throw unreachable(e); }
+          return tx(db, () => {
+            const now = concept(cid), today = day0(), before = memory(now), used = chat.auftrag ? chat.punkte ?? 0 : 0;
+            // Höchstens sechs Antworten je Auftrag zählen, sonst wäre mit leichten Fragen alles gemeistert.
+            const gain = used < 6 ? (a.urteil === "richtig" ? 1 : a.urteil === "teilweise" ? 0.5 : 0) : 0;
+            const after: Memory = { ...before };
+            if (a.urteil) {
+              Object.assign(after, { mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * gain) * 100) / 100), due: now.due ?? addDays(today, 1), last_seen: today });
+              saveMemory(cid, after); syncDue(cid);
+              if (a.urteil !== "richtig") noteError(cid, a.fehler || "Antwort passte noch nicht.", null);
+            }
+            const neu = a.material.replace(/^#+\s*/gm, ""), passt = !!neu && now.body.length + neu.length < 49_000 && !now.body.includes(neu);
+            if (passt) run("UPDATE concepts SET body = ? WHERE id = ?", addToSection(now.body, "Aus dem Material", neu), cid);
+            const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...anhang(x, images.length, a.bild), skip: true }, { id: randomUUID(), who: "t", text: a.reply }];
+            const changes = [passt && "Stoff in die Notiz übernommen", after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`].filter(Boolean);
+            if (changes.length) msgs.push({ id: randomUUID(), who: "s", text: changes.join(" · ") });
+            const { auftrag: _a, stoff: alt, punkte: _p, ...rest } = chat;
+            // Nach dem freien Teil geht es mit der Hilfe-Leiter weiter. Ein schon abgeschlossenes Gespräch beginnt sie nicht als "fertig".
+            const next: Chat = { ...rest, ...(rest.phase === "fertig" ? { phase: "leiter" as const, stage: 0, tries: 0 } : {}), msgs,
+              ...(a.ende ? {} : { auftrag: a.auftrag || chat.auftrag || "Wie du es möchtest", punkte: used + (a.urteil ? 1 : 0), ...(neu || alt ? { stoff: [alt, neu].filter(Boolean).join("\n").slice(-12_000) } : {}) }) };
+            saveChat(cid, next); return next;
+          });
+        };
+        if (chat.auftrag) return await free();
         const known = knownTo(c), l = lessonOf(cid)?.lesson, ziel = topicFor(c)?.ziel;
         const thema = concepts(c.profile).filter((y) => y.id !== cid && y.type !== "journal" && y.path === c.path).slice(0, 20).map((y) => ({ titel: y.title, stand: statusOf(y, p.rules), notiz: chat.phase === "fertig" ? y.body.slice(0, 300) : "" }));
-        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }, images, x.dokumente); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }, images, x.dokumente); } catch (e) { throw unreachable(e); }
+        const verdict = a.verdict;
+        if (verdict === "auftrag") return await free();
         return tx(db, () => {
-          const m = move(chat, a.verdict), now = concept(cid), today = day0();
+          const m = move(chat, verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
           if (chat.phase !== "fertig" && !["anderes", "rueckfrage", "weiter"].includes(a.verdict)) { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2

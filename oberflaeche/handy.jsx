@@ -79,7 +79,7 @@ function Chat({ id, embedded, onDone, onQuiz }) {
   useLayoutEffect(() => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; }, [chat.msgs.length, chat.typing, id]);
   const submit = (t, x) => { if ((!t.trim() && !x?.liste.length) || chat.typing) return; dispatch({ type: "userMsg", id, text: t.trim(), images: x?.images, dokumente: x?.dokumente, anhang: x }); };
   const senden = () => { if (chat.typing || anhang.laedt || (!text.trim() && !anhang.da)) return; submit(text, anhang.daten); setText(""); anhang.leeren(); };
-  const chips = chat.phase === "leiter" ? ["Gib mir einen Hinweis.", "Weiß ich nicht."] : chat.phase === "verknuepfen" ? ["Mir fällt nichts ein."] : [];
+  const chips = chat.auftrag ? ["Ich bin fertig."] : chat.phase === "leiter" ? ["Gib mir einen Hinweis.", "Weiß ich nicht."] : chat.phase === "verknuepfen" ? ["Mir fällt nichts ein."] : [];
   const flash = flashOf(c, "mastery");
   return <section className={embedded ? "chat embed" : "chat"} aria-label={`Tutor zu ${id}`}>
     <div className="chatkopf">
@@ -803,7 +803,7 @@ const CSS = `
 .lb .leiter b{color:var(--stark);font-weight:500}
 .lb .log{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:8px;min-height:90px}
 .lb .log>:first-child{margin-top:auto}
-.lb .msg{max-width:90%;padding:8px 12px;border-radius:10px;font-size:calc(var(--fs) - 1px);line-height:1.5;overflow-wrap:break-word}
+.lb .auftrag{padding:4px 12px;font-size:14px}.lb .msg.t p{white-space:pre-wrap}.lb .msg{max-width:90%;padding:8px 12px;border-radius:10px;font-size:calc(var(--fs) - 1px);line-height:1.5;overflow-wrap:break-word}
 .lb .msg.t{background:var(--leiste);align-self:flex-start;border-bottom-left-radius:3px}.lb .msg.u{background:var(--knopf);color:var(--aufknopf);align-self:flex-end;border-bottom-right-radius:3px}
 .lb .stufe{display:block;font-size:13px;font-weight:600;color:var(--akzent)}
 .lb .sys{font-size:14px;color:var(--leise);padding:2px 6px;align-self:flex-start}
