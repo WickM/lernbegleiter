@@ -495,6 +495,9 @@ test("Fotos im Chat: Tutor und Assistent bekommen das Bild, das Gespräch merkt 
   assert.match(parts(), /auf_dem_foto.{0,6}3\/4/);
   const a = await call("POST", `/api/profile/${pid}/assistent`, { id: crypto.randomUUID(), text: "Karten daraus", images: [jpg] });
   assert.equal(a.status, 200); assert.equal(a.body[0].fotos, 1); assert.equal(parts().length, 2);
+  const w = await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), dokumente: [{ name: "blatt.docx", text: "Aufgabe 7: Photosynthese" }] });
+  assert.equal(w.status, 200); assert.match(parts(), /blatt\.docx.*Aufgabe 7/);
+  assert.deepEqual(w.body.msgs.findLast((m: any) => m.who === "u").dateien, ["blatt.docx"]);
   assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID() })).status, 400);
   assert.equal((await call("POST", `/api/konzepte/${cid}/chat`, { id: crypto.randomUUID(), images: [Buffer.from("PNG!").toString("base64")] })).status, 400);
   const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(2_000_000)]).toString("base64");

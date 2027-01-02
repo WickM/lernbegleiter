@@ -45,7 +45,7 @@ export const Input = {
   generate: z.object({ n: z.number().int().min(1).max(20).default(12), types: types.default(TYPES), wish: z.string().max(300).default("") }),
   run: z.object({ mode: z.enum(["quiz", "test", "karten"]), path: path.default(""), cids: ids.default([]), types: types.optional(), n: z.number().int().min(1).max(50).default(8), due: z.boolean().default(false) }),
   answer: z.object({ id: z.uuid().optional(), task: z.string(), answer: z.union([z.string().max(8000), z.array(z.string().max(1000)).max(10)]) }),
-  chat: z.object({ id: z.uuid(), text: z.string().trim().max(4000).default(""), images: z.array(z.base64()).max(4).default([]) }).refine((x) => x.text || x.images.length, "Bitte etwas schreiben oder ein Foto anhängen."),
+  chat: z.object({ id: z.uuid(), text: z.string().trim().max(4000).default(""), images: z.array(z.base64()).max(8).default([]), dokumente: z.array(z.object({ name: z.string().trim().min(1).max(200), text: z.string().max(30_000) })).max(4).default([]) }).refine((x) => x.text || x.images.length || x.dokumente.length, "Bitte etwas schreiben oder eine Datei anhängen."),
   source: z.object({ id, name: z.string().trim().max(300).default(""), hint: z.string().trim().max(200).default(""), text: z.string().max(40_000).default(""), images: z.array(z.base64()).max(8).default([]) }).refine((x) => x.text.trim() || x.images.length, "Bitte ein Foto oder Text angeben."),
   event: z.object({ id, title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path: path.default(""), cids: ids.default([]), note: z.string().max(1000).default(""), done: z.boolean().default(false) }),
   eventPatch: z.object({ title: name, kind: z.enum(["schularbeit", "test", "hausuebung", "sonstiges"]), day, path, cids: ids, note: z.string().max(1000), done: z.boolean() }).partial(),
@@ -74,6 +74,12 @@ function jpegs(list: string[]) {
   if (images.some((b) => b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff)) throw new AppError(400, "Fotos bitte als JPEG senden.");
   if (images.reduce((n, b) => n + b.length, 0) > 14_000_000) throw new AppError(413, "Die Fotos sind zusammen zu groß.");
   return images;
+}
+
+/** Was vom Anhang im Gespräch bleibt: Anzahl, Dateinamen und was darauf stand. Die Dateien selbst werden nicht gespeichert. */
+function anhang(x: { dokumente: { name: string; text: string }[] }, fotos: number, gelesen: string) {
+  const bild = gelesen || x.dokumente.map((d) => d.text).join("\n").slice(0, 2000);
+  return { ...(fotos ? { fotos } : {}), ...(x.dokumente.length ? { dateien: x.dokumente.map((d) => d.name) } : {}), ...(bild ? { bild } : {}) };
 }
 
 export function createService(db: DatabaseSync, o: { tz: string; approve: boolean; ai: Ai | null; flows?: Workflows | null; paths?: FlowPaths; now?: () => Date }) {
@@ -423,14 +429,14 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
       try {
         const known = knownTo(c), l = lessonOf(cid)?.lesson, ziel = topicFor(c)?.ziel;
         const thema = concepts(c.profile).filter((y) => y.id !== cid && y.type !== "journal" && y.path === c.path).slice(0, 20).map((y) => ({ titel: y.title, stand: statusOf(y, p.rules), notiz: chat.phase === "fertig" ? y.body.slice(0, 300) : "" }));
-        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }, images); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.tutor(c, niveau(p), chat, x.text, { ...known, thema, ...(ziel ? { ziel } : {}), ...(l ? { lektion: `${l.erklaerung}\n${l.beispiel}` } : {}) }, images, x.dokumente); } catch (e) { console.warn("Tutor nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Tutor ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         return tx(db, () => {
           const m = move(chat, a.verdict), now = concept(cid), today = day0();
           const before: Memory = memory(now), after: Memory = { ...before, mastery: Math.min(1, Math.round((now.mastery + p.rules.gain * m.gain) * 100) / 100), due: now.due ?? addDays(today, 1) };
           if (m.q !== undefined) Object.assign(after, sm2({ ...before, last_seen: chat.seenBefore }, m.q, today));
           if (chat.phase !== "fertig" && !["anderes", "rueckfrage", "weiter"].includes(a.verdict)) { after.last_seen = today; saveMemory(cid, after); syncDue(cid); after.due = dueOf(cid, after.due); } // geübte Aufgaben: FSRS bestimmt den Termin, nicht SM-2
-          if (m.error) noteError(cid, a.error || `Antwort „${(x.text || a.bild).slice(0, 60)}“ passte noch nicht.`, null);
-          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...(images.length ? { fotos: images.length, bild: a.bild } : {}), ...(["richtig", "teilweise", "falsch"].includes(a.verdict) ? {} : { skip: true }) }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
+          if (m.error) noteError(cid, a.error || `Antwort „${(x.text || a.bild || "Anhang").slice(0, 60)}“ passte noch nicht.`, null);
+          const msgs: Message[] = [...chat.msgs, { id: x.id, who: "u", text: x.text, ...anhang(x, images.length, a.bild), ...(["richtig", "teilweise", "falsch"].includes(a.verdict) ? {} : { skip: true }) }, { id: randomUUID(), who: "t", text: a.reply, ...(m.rung !== undefined ? { rung: m.rung } : {}), ...(m.tag ? { tag: m.tag } : {}) }];
           const changes = [after.mastery !== before.mastery && `Mastery ${comma(before.mastery)} → ${comma(after.mastery)}`, m.error && "Fehler notiert", m.q !== undefined && "Erklärung in der Notiz", m.connect && "Verbindung in der Notiz"].filter(Boolean);
           if (changes.length) msgs.push({ id: randomUUID(), who: "s", text: changes.join(" · ") });
           if (m.q !== undefined) { // eigene Worte aus der letzten Phase in die Notiz
@@ -462,10 +468,10 @@ export function createService(db: DatabaseSync, o: { tz: string; approve: boolea
         const world = { heute: `${now}, ${new Date(`${now}T12:00:00Z`).toLocaleDateString("de-AT", { weekday: "long", timeZone: "UTC" })}`, ordner: folders, termine: near.map((e, i) => ({ termin: `t${i + 1}`, titel: e.title, typ: e.kind, tag: e.day, pfad: e.path, erledigt: e.done })),
           plaene: plans(pid).map((q) => ({ pfad: q.path, bis: q.end, offen: q.items.filter((s) => !s.done).length, heute: q.items.filter((s) => !s.done && s.day <= now).length })), faellig: cs.filter((c) => c.due !== null && c.due <= now).map((c) => c.title).slice(0, 40) };
         const talk = old.slice(-12).map((m) => (m.who === "u" ? { mensch: m.text, ...(m.bild ? { auf_dem_foto: m.bild } : {}) } : { assistent: m.text, ...(m.suggestions?.length ? { vorschlaege: m.suggestions.map((y) => `${y.title} (${y.state})`) } : {}) }));
-        let a; try { a = await o.ai.help(niveau(p), world, talk, x.text, images); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
+        let a; try { a = await o.ai.help(niveau(p), world, talk, x.text, images, x.dokumente); } catch (e) { console.warn("Assistent nicht erreichbar:", (e as Error).message); throw new AppError(502, "Der Assistent ist gerade nicht erreichbar. Bitte versuch es gleich noch einmal."); }
         const { list, dropped } = prepare(a.schritte, { concepts: cs, events, refs });
         const reply = dropped ? `${a.reply}\n\n${list.length ? "Einen Teil davon" : "Das"} konnte ich nicht vorbereiten. Sag es mir bitte noch einmal genauer.` : a.reply;
-        return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text, ...(images.length ? { fotos: images.length, bild: a.bild } : {}) }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
+        return saveHelp(pid, [...helpOf(pid), { id: x.id, who: "u", text: x.text, ...anhang(x, images.length, a.bild) }, { id: randomUUID(), who: "t", text: reply, ...(list.length ? { suggestions: list } : {}) }]);
       } finally { talking.delete(pid); }
     },
     /** Führt einen Vorschlag aus oder verwirft ihn. Ein zweiter Tipp ändert nichts mehr. */

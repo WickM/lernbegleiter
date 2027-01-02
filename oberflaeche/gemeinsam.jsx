@@ -96,6 +96,7 @@ export const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
 // Icon-Pfade für beide Oberflächen.
 export const PATHS = {
+  anhang: "M8 12.5l6-6a3 3 0 0 1 4.2 4.2l-7.5 7.5a5 5 0 0 1-7-7l7.5-7.5",
   chat: "M5 5h14v11h-7.500L7 20v-4H5zM8.500 9h7M8.500 12h4.500",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
   plus: "M12 5v14M5 12h14",

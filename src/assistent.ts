@@ -27,10 +27,10 @@ export type Suggestion = {
   open?: { target: string; cid: string | null; path: string; n: number; minutes: number };
 };
 type Stored = Suggestion & { raw: Raw; eventId?: string; after?: string; made?: string };
-export type HelpMessage = { id: string; who: "u" | "t"; text: string; fotos?: number; bild?: string; suggestions?: Suggestion[] };
+export type HelpMessage = { id: string; who: "u" | "t"; text: string; fotos?: number; dateien?: string[]; bild?: string; suggestions?: Suggestion[] };
 export type StoredMessage = Omit<HelpMessage, "suggestions"> & { suggestions?: Stored[] };
 
-export const publicMessages = (ms: StoredMessage[]): HelpMessage[] => ms.map((m) => ({ id: m.id, who: m.who, text: m.text, ...(m.fotos ? { fotos: m.fotos } : {}), ...(m.suggestions ? { suggestions: m.suggestions.map(({ id, kind, state, title, lines, button, open }) => ({ id, kind, state, title, lines, button, ...(open ? { open } : {}) })) } : {}) }));
+export const publicMessages = (ms: StoredMessage[]): HelpMessage[] => ms.map((m) => ({ id: m.id, who: m.who, text: m.text, ...(m.fotos ? { fotos: m.fotos } : {}), ...(m.dateien ? { dateien: m.dateien } : {}), ...(m.suggestions ? { suggestions: m.suggestions.map(({ id, kind, state, title, lines, button, open }) => ({ id, kind, state, title, lines, button, ...(open ? { open } : {}) })) } : {}) }));
 
 type World = { concepts: { id: string; title: string; path: string }[]; events: { id: string; title: string; day: string; path: string }[]; refs: Map<string, string> };
 const KIND = { schularbeit: "Schularbeit", test: "Test", hausuebung: "Hausübung", sonstiges: "Termin" };

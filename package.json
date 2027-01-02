@@ -25,6 +25,8 @@
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.8",
     "esbuild": "^0.28.2",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^7.1.2"

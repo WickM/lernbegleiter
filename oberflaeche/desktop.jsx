@@ -8,7 +8,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, createContext, useContext } from "react";
 import { planId, shrink, uid, useServer } from "./verbindung.js";
 import { assistent } from "./assistent.jsx";
-import { useAnhang, fotoText } from "./anhang.jsx";
+import { useAnhang, anhangText } from "./anhang.jsx";
 import { requestPlan, clamp, num, dayDate, fmtDate, relDay, STATUS, rules, applyRules, statusOf, isDue, linksOf, topicOf, inFolder, concept, LEVELS, PLAN_KIND, weekday, isoDay, applyPatch, describeChange, RUNGS, chatOf, withProfile, newConcept, Ctx, useApp, Icon, IconBtn, Dot, Bar, Modal, Markdown, flashOf, Properties, Ladder, layoutGraph, avg, nextUp, Themenplan, Weiter, Lernweg, Lernpfad, Lektion, Nachlesen, atStart, useBottom, OrdnenDialog, toItems, fromItems, isSafe, STEPS, DAYS, Proposals, validItems, cleanFolder, Created, TopicDialog, CreateDialog, Onboarding, TestDialog, RulesDialog, Entwuerfe } from "./gemeinsam.jsx";
 import { TYPES, uebungen } from "./uebungen.jsx";
 
@@ -88,7 +88,7 @@ function reducer(s, a) {
     case "patchConcept": return withProfile(s, pid, (p) => ({ ...p, concepts: { ...p.concepts, [a.id]: applyPatch(p.concepts[a.id], a.patch) } }));
     case "userMsg": return withProfile(s, pid, (p) => {
       const chat = chatOf(p, p.concepts[a.id]);
-      return { ...p, chats: { ...p.chats, [a.id]: { ...chat, typing: true, msgs: [...chat.msgs, { id: uid(), who: "u", text: a.text, fotos: a.images?.length || 0 }] } } };
+      return { ...p, chats: { ...p.chats, [a.id]: { ...chat, typing: true, msgs: [...chat.msgs, { id: uid(), who: "u", text: a.text, fotos: a.images?.length || 0, dateien: a.dokumente?.map((d) => d.name) }] } } };
     });
     // anlegen oder ändern; Datum oder Stoff neu: Den Lernplan dazu rechnet der Server neu, er kommt mit dem nächsten Laden
     case "event": return withProfile(s, pid, (p) => ({ ...p, events: [...(p.events || []).filter((e) => e.id !== a.event.id), a.event] }));
@@ -224,13 +224,13 @@ function Chat({ id, embedded, onDone, onQuiz }) {
   const [text, setText] = useState(""), anhang = useAnhang();
   // Kam eine Antwort nicht an, steht ihr Text wieder im Eingabefeld.
   const unsent = p.unsent[id];
-  useEffect(() => { if (!unsent) return; setText((t) => t || unsent.text); anhang.zurueck(unsent.images); const { [id]: _, ...rest } = p.unsent; dispatch({ type: "patchProfile", patch: { unsent: rest } }); }, [unsent]);
+  useEffect(() => { if (!unsent) return; setText((t) => t || unsent.text); anhang.zurueck(unsent.anhang); const { [id]: _, ...rest } = p.unsent; dispatch({ type: "patchProfile", patch: { unsent: rest } }); }, [unsent]);
   const log = useRef(null);
   const [lesson, setLesson] = useState(false), begin = atStart(p, chat);
   useBottom(log, !lesson);
   useLayoutEffect(() => { const el = log.current; if (el) el.scrollTop = el.scrollHeight; }, [chat.msgs.length, chat.typing, id]);
-  const submit = (t, images = []) => { if ((!t.trim() && !images.length) || chat.typing) return; dispatch({ type: "userMsg", id, text: t.trim(), images }); };
-  const senden = () => { if (chat.typing || anhang.laedt || (!text.trim() && !anhang.da)) return; submit(text, anhang.bilder); setText(""); anhang.leeren(); };
+  const submit = (t, x) => { if ((!t.trim() && !x?.liste.length) || chat.typing) return; dispatch({ type: "userMsg", id, text: t.trim(), images: x?.images, dokumente: x?.dokumente, anhang: x }); };
+  const senden = () => { if (chat.typing || anhang.laedt || (!text.trim() && !anhang.da)) return; submit(text, anhang.daten); setText(""); anhang.leeren(); };
   const chips = chat.phase === "leiter" ? ["Gib mir einen Hinweis.", "Weiß ich nicht."] : chat.phase === "verknuepfen" ? ["Mir fällt nichts ein."] : [];
   const flash = flashOf(c, "mastery");
   return <section className={embedded ? "chat embed" : "chat"} aria-label={`Tutor zu ${id}`}>
@@ -245,7 +245,7 @@ function Chat({ id, embedded, onDone, onQuiz }) {
       {chat.msgs[0]?.tag === "Selbst probieren" && <Nachlesen id={id} />}
       {chat.msgs.map((m) => m.who === "s" ? <p className="sys" key={m.id}>{m.text}</p> : <div className={"msg " + m.who} key={m.id}>
         {(m.rung !== undefined || m.tag) && <span className="stufe">{m.rung !== undefined ? RUNGS[m.rung] : m.tag}</span>}
-        {m.fotos > 0 && <span className="stufe">{fotoText(m.fotos)}</span>}
+        {anhangText(m) && <span className="stufe">{anhangText(m)}</span>}
         {m.text && <p>{m.text}</p>}
       </div>)}
       {begin && lesson && <Lektion id={id} onDone={() => setLesson(false)} />}
@@ -878,7 +878,7 @@ const CSS = `
 .lb .tippt{display:flex;gap:4px;padding:14px}.lb .tippt i{width:6px;height:6px;border-radius:50%;background:var(--leise);animation:lb-tip 1s infinite}.lb .tippt i:nth-child(2){animation-delay:.15s}.lb .tippt i:nth-child(3){animation-delay:.3s}
 @keyframes lb-tip{50%{transform:translateY(-4px)}}
 .lb .eingabe{padding:8px 12px 12px;border-top:1px solid var(--linie)}
-.lb .eingabe form{display:flex;gap:8px;align-items:stretch}.lb .eingabe textarea{resize:none}.lb .senden{padding:0 12px}.lb .anhang{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.lb .anhang>div{position:relative}.lb .msg.u .stufe{color:inherit}.lb .anhang img{display:block;height:80px;min-width:80px;max-width:130px;object-fit:cover;border-radius:8px;border:1px solid var(--linie)}.lb .anhang button{position:absolute;top:2px;right:2px;width:28px;height:28px;min-width:0;min-height:0;padding:0;display:grid;place-items:center;background:var(--leiste);border-radius:50%}
+.lb .eingabe form{display:flex;gap:8px;align-items:stretch}.lb .eingabe textarea{resize:none}.lb .senden{padding:0 12px}.lb .anhang{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.lb .anhang>div{position:relative}.lb .msg.u .stufe{color:inherit}.lb .anhang img{display:block;height:80px;min-width:80px;max-width:130px;object-fit:cover;border-radius:8px;border:1px solid var(--linie)}.lb .anhang .dok{display:flex;align-items:center;height:80px;max-width:180px;padding:0 36px 0 10px;border-radius:8px;border:1px solid var(--linie);font-size:13px;overflow:hidden;overflow-wrap:anywhere}.lb .anhang button{position:absolute;top:2px;right:2px;width:28px;height:28px;min-width:0;min-height:0;padding:0;display:grid;place-items:center;background:var(--leiste);border-radius:50%}
 .lb .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}.lb .chips small{width:100%}
 .lb .chips button{border:1px solid var(--linie);border-radius:14px;padding:4px 11px;font-size:14px;line-height:1.4}.lb .chips button:hover{border-color:var(--akzent)}
 .lb .embed{height:calc(100% - 45px);max-width:740px;margin:0 auto}

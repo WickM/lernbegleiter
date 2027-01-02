@@ -4,9 +4,9 @@ Selbst gehostete Lern-App für die Familie, für Computer und Handy. Ein Contain
 
 **So wird gelernt:** Du nennst ein Thema oder fotografierst Schulstoff. Die KI bereitet es als Wissensbaum auf: Stamm (Grundidee), Äste (große Teile), Blätter (Einzelheiten). Zu jedem Konzept gibt es eine kurze Lektion, dann probierst du selbst, erklärst es dem Tutor und verknüpfst es mit etwas Bekanntem. Der Lernweg zeigt, was als Nächstes dran ist.
 
-**Enthalten:** Profile, Konzepte als verlinkte Notizen, Lernweg und Lektionen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Fotos im Tutor-Chat und im Assistenten, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Lektionen, Themen, Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
+**Enthalten:** Profile, Konzepte als verlinkte Notizen, Lernweg und Lektionen, Tutor-Chat mit Hilfe-Leiter, ein Assistent, der per Chat Aufgaben, Karten, Themen, Termine und Lernpläne anlegt, Fotos und Text vom Schulstoff einlesen, Bilder, PDF und Word im Tutor-Chat und im Assistenten, Karteikarten und sechs Aufgabentypen, Wiederholungsplan, Quiz und Test, Kalender und Lernpläne. Lektionen, Themen, Tutor, Assistent, Einlesen, neue Aufgaben und die Bewertung offener Antworten laufen über OpenClaw.
 
-**Noch nicht enthalten:** PDF- und Link-Import, Nutzung ohne Verbindung zum Server.
+**Noch nicht enthalten:** PDF-Import als Lernmaterial, Link-Import, Nutzung ohne Verbindung zum Server.
 
 ## Starten
 
